@@ -296,7 +296,7 @@
     </div>`;
     updateBell(); updateChatDot(); refreshChatUnread();
   }
-  function updateChatDot() { updateUnreadNav(); const d = $('#chatDot'); if (d) { d.hidden = !S.chatUnread; d.textContent = S.chatUnread > 9 ? '9+' : S.chatUnread; } }
+  function updateChatDot() { updateUnreadNav(); sendBadge(); const d = $('#chatDot'); if (d) { d.hidden = !S.chatUnread; d.textContent = S.chatUnread > 9 ? '9+' : S.chatUnread; } }
   function updateUnreadNav() {
     $$('[data-nav="#/unread"]').forEach(a => { a.hidden = !S.me; });
     const c = $('#unreadCount'); if (c) { c.hidden = !S.unreadTopics; c.textContent = S.unreadTopics > 99 ? '99+' : S.unreadTopics; }
@@ -309,7 +309,10 @@
     // המונה השתנה והמשתמש צופה ברשימת נושאים: מרעננים אותה שקט, כדי שההודעה החדשה תופיע בלי רענון ידני
     if (was != null && S.unreadTopics !== was && /^#\/(?:(?:recent|unread|popular|unsolved)(?:\?.*)?|category\/.*|)$/.test(location.hash || '#/') && !$('#layer .dialog') && !$('#pop')) route(true);
   }
-  function updateBell() { const d = $('#bellDot'); if (d) { d.hidden = !S.unread; d.textContent = S.unread > 9 ? '9+' : S.unread; } }
+  // תג על כפתור שורת המשימות: התראות + שיחות פרטיות שלא נקראו (נשלח למארח רק כשהמספר משתנה)
+  let lastBadge = -1;
+  function sendBadge() { if (!HOST) return; const n = S.me ? (S.unread || 0) + (S.chatUnread || 0) : 0; if (n !== lastBadge) { lastBadge = n; hostMsg('badge:' + n); } }
+  function updateBell() { sendBadge(); const d = $('#bellDot'); if (d) { d.hidden = !S.unread; d.textContent = S.unread > 9 ? '9+' : S.unread; } }
   function setActiveNav() {
     const h = location.hash.split('?')[0] || '#/';
     $$('#mainnav a').forEach(a => {
@@ -965,9 +968,12 @@
     return { rooms: Array.from(all.values()) };
   }
   const roomApi = async id => unwrap(await api('/v3/chats/' + id, { fresh: true }));
+  // שיחה שפתוחה כרגע על המסך לא נחשבת "לא נקראה" (היא נקראת ממש עכשיו)
+  const openRoom = () => { const m = location.hash.match(/^#\/chat\/(\d+)/); return m && !document.hidden ? m[1] : null; };
+  const countUnreadRooms = rooms => { const o = openRoom(); return (rooms || []).filter(r => r.unread && String(r.roomId) !== o).length; };
   async function refreshChatUnread() {
     if (!S.me) return;
-    try { const d = await roomsApi(); S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot(); notifyChats(d.rooms); } catch (e) { /* ללא צ'אט */ }
+    try { const d = await roomsApi(); S.chatUnread = countUnreadRooms(d.rooms); updateChatDot(); notifyChats(d.rooms); } catch (e) { /* ללא צ'אט */ }
   }
   const roomTitle = r => {
     if (r.roomName) return T(r.roomName);
@@ -1007,7 +1013,7 @@
   async function vChats() {
     if (!S.me) return needChat();
     const d = await roomsApi();
-    S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot();
+    S.chatUnread = countUnreadRooms(d.rooms); updateChatDot();
     S._chat = null;
     clearInterval(chatTimer); chatTimer = setInterval(() => pollChat(null), 15000);
     const pane = `<div class="cempty">${ico('chat')}<h3 class="vilna">הודעות פרטיות</h3><p class="muted">בחר שיחה מהרשימה כדי לקרוא ולכתוב.</p></div>`;
@@ -1138,7 +1144,9 @@
     const c = S._chat; if (!c || String(c.id) !== String(id) || document.hidden) return;
     const last = c.msgs[c.msgs.length - 1]; if (!last || !last.messageId || (c.seenMid || 0) >= last.messageId) return;
     c.seenMid = last.messageId;
+    try { await sio.emit('modules.chats.markRead', +id); } catch (e) { /* לא קריטי */ } // מסמן את השיחה כנקראה בשרת, אחרת המונה בסמל הצ'אט נשאר
     try { await sio.emit('plugins.chatReadReceipts.markSeen', { roomId: +id, mid: last.messageId, timestamp: last.timestamp }); } catch (e) { /* לא קריטי */ }
+    const rm = (S._rooms || []).find(r => String(r.roomId) === String(id)); if (rm && rm.unread) { rm.unread = 0; refreshChatUnread(); }
   }
   function initReceipts(id) { loadReadState(id); markSeen(id); }
   const emojiPanel = () => `<div class="emoji-pan" id="emojiPan" hidden>${Object.keys(EMOJI).map(k => `<div class="eh">${k}</div><div class="eg">${EMOJI[k].split(' ').map(x => `<button type="button" data-emo="${x}">${x}</button>`).join('')}</div>`).join('')}</div>`;
@@ -1785,7 +1793,14 @@
     if (!bg) refreshUnreadTopics();
     refreshChatUnread(); refreshBell();
   }
-  setInterval(() => refreshBadges(true), 15000);
+  // כל לחיצה או הקשה מרעננת מיד את הרשת (לכל היותר פעם בשנייה, כדי לא להציף). בדיקה אוטומטית כל 15 שניות רק כשאין שום תנועה
+  // (דקה כשהחלון מוסתר או לא בפוקוס), והמונה מתאפס בכל תנועה.
+  let idleT = 0, lastAct = 0;
+  const idleDelay = () => (HOST && (document.hidden || !document.hasFocus())) ? 60000 : 15000;
+  function scheduleIdle() { clearTimeout(idleT); idleT = setTimeout(() => { refreshBadges(true); scheduleIdle(); }, idleDelay()); }
+  function onActivity() { scheduleIdle(); const now = Date.now(); if (now - lastAct < 1000) return; lastAct = now; refreshBadges(true); }
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, onActivity, { capture: true, passive: true }));
+  scheduleIdle();
   document.addEventListener('visibilitychange', () => refreshBadges());
   window.addEventListener('focus', () => refreshBadges());
   window.addEventListener('hashchange', () => setTimeout(() => refreshBadges(), 1500));

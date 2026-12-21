@@ -203,6 +203,7 @@ namespace OtzariaForum
                 if (WindowState == FormWindowState.Minimized) WindowState = lastState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
                 TopMost = true; TopMost = false; // מביא לחזית גם כשההפעלה הגיעה מתהליך אחר
                 Activate();
+                if (badgeCount > 0) ApplyBadge();
             }
             catch (Exception) { }
         }
@@ -252,7 +253,86 @@ namespace OtzariaForum
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) { m.Result = IntPtr.Zero; return; } // כל החלון הוא אזור הלקוח
+            if (taskbarCreatedMsg != 0 && m.Msg == taskbarCreatedMsg) { taskbarReady = false; ApplyBadge(); } // כפתור שורת המשימות נוצר מחדש (למשל אחרי הצגה מהמגש): מציירים שוב את התג
             base.WndProc(ref m);
+        }
+
+        /* ---------------- תג מספר ההתראות על כפתור שורת המשימות ---------------- */
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)] class TaskbarListCom { }
+        [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList3
+        {
+            [PreserveSig] int HrInit();
+            [PreserveSig] int AddTab(IntPtr hwnd);
+            [PreserveSig] int DeleteTab(IntPtr hwnd);
+            [PreserveSig] int ActivateTab(IntPtr hwnd);
+            [PreserveSig] int SetActiveAlt(IntPtr hwnd);
+            [PreserveSig] int MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fFullscreen);
+            [PreserveSig] int SetProgressValue(IntPtr hwnd, ulong ullCompleted, ulong ullTotal);
+            [PreserveSig] int SetProgressState(IntPtr hwnd, int tbpFlags);
+            [PreserveSig] int RegisterTab(IntPtr hwndTab, IntPtr hwndMDI);
+            [PreserveSig] int UnregisterTab(IntPtr hwndTab);
+            [PreserveSig] int SetTabOrder(IntPtr hwndTab, IntPtr hwndInsertBefore);
+            [PreserveSig] int SetTabActive(IntPtr hwndTab, IntPtr hwndMDI, uint dwReserved);
+            [PreserveSig] int ThumbBarAddButtons(IntPtr hwnd, uint cButtons, IntPtr pButton);
+            [PreserveSig] int ThumbBarUpdateButtons(IntPtr hwnd, uint cButtons, IntPtr pButton);
+            [PreserveSig] int ThumbBarSetImageList(IntPtr hwnd, IntPtr himl);
+            [PreserveSig] int SetOverlayIcon(IntPtr hwnd, IntPtr hIcon, [MarshalAs(UnmanagedType.LPWStr)] string pszDescription);
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
+        readonly uint taskbarCreatedMsg = RegisterWindowMessage("TaskbarButtonCreated");
+        ITaskbarList3 taskbar;
+        bool taskbarReady;
+        Icon badgeIcon;
+        int badgeCount;
+
+        void SetBadge(int n)
+        {
+            if (n < 0) n = 0;
+            if (n == badgeCount) return;
+            badgeCount = n;
+            ApplyBadge();
+            if (tray != null) tray.Text = n > 0 ? "פורום אוצריא (" + n + " חדשות)" : "פורום אוצריא";
+        }
+
+        static Icon MakeBadgeIcon(int n, int size)
+        {
+            string s = n > 99 ? "99+" : n.ToString();
+            using (Bitmap bmp = new Bitmap(size, size))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Color.Transparent);
+                using (Brush red = new SolidBrush(Color.FromArgb(214, 40, 40))) g.FillEllipse(red, 0, 0, size - 1, size - 1);
+                float fs = s.Length == 1 ? size * 0.62f : s.Length == 2 ? size * 0.50f : size * 0.38f;
+                using (Font f = new Font("Segoe UI", fs, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(s, f, Brushes.White, new RectangleF(0, 0, size, size + 1), sf);
+                IntPtr h = bmp.GetHicon();
+                try { using (Icon tmp = Icon.FromHandle(h)) return (Icon)tmp.Clone(); } finally { DestroyIcon(h); }
+            }
+        }
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+        void ApplyBadge()
+        {
+            try
+            {
+                if (!IsHandleCreated || selftest != null) return;
+                if (taskbar == null) taskbar = (ITaskbarList3)new TaskbarListCom();
+                if (!taskbarReady) { taskbar.HrInit(); taskbarReady = true; }
+                Icon old = badgeIcon;
+                if (badgeCount > 0)
+                {
+                    float scale = 1f; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
+                    badgeIcon = MakeBadgeIcon(badgeCount, (int)Math.Round(16 * scale));
+                    taskbar.SetOverlayIcon(Handle, badgeIcon.Handle, badgeCount + " התראות חדשות");
+                }
+                else { badgeIcon = null; taskbar.SetOverlayIcon(Handle, IntPtr.Zero, ""); }
+                if (old != null) old.Dispose();
+            }
+            catch (Exception) { }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -302,6 +382,7 @@ namespace OtzariaForum
                     ShowToast(p[0], p.Length > 1 ? p[1] : "", p.Length > 2 ? p[2] : "", false);
                 }
                 else if (msg == "notifytest") ShowToast("פורום אוצריא", "כך תיראה התראה על הודעה או תגובה חדשה", "", true);
+                else if (msg != null && msg.StartsWith("badge:")) { int bn; if (int.TryParse(msg.Substring(6), out bn)) SetBadge(bn); }
                 else if (msg != null && msg.StartsWith("set:"))
                 {
                     string[] p = msg.Substring(4).Split(':');
