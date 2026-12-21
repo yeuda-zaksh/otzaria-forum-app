@@ -644,3 +644,15 @@ html.host .mbar { top: var(--tb); }
 html.host .chatapp { height: calc(100vh - var(--tb)); height: calc(100dvh - var(--tb)); }
 @media (max-width: 820px) { html.host .chatapp { height: calc(100dvh - 56px - var(--tb)); } }
 html.host .side-top { -webkit-app-region: no-drag; }
+
+/* ---------- עריכה ומחיקה של הודעות צ'אט ---------- */
+.macts { display: inline-flex; gap: 2px; margin-inline-start: 4px; opacity: 0; transition: opacity .15s; }
+.msg:hover .macts, .macts:focus-within { opacity: 1; }
+@media (hover: none) { .macts { opacity: .8; } }
+.macts button { border: 0; background: transparent; color: inherit; padding: 2px 4px; border-radius: 6px; cursor: pointer; display: inline-grid; place-items: center; }
+.macts button:hover { background: rgba(255, 255, 255, .25); }
+.macts .ic { width: 14px; height: 14px; }
+.medited { font-style: normal; margin-inline-end: 4px; opacity: .8; }
+.medit { width: min(420px, 60vw); min-height: 44px; resize: vertical; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 15px; background: var(--card); color: var(--ink); box-sizing: border-box; }
+.medbtns { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
+.medbtns .btn { padding: 6px 14px; font-size: 14px; }

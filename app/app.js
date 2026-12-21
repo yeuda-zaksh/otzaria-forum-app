@@ -56,6 +56,7 @@
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
     up: '<path d="m18 15-6-6-6 6"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    pencil: '<path d="M12 20h9M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     next: '<path d="m9 18 6-6-6-6"/>',
     prev: '<path d="m15 18-6-6 6-6"/>',
@@ -942,8 +943,46 @@
   const msgHtml = m => {
     const mine = S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
     const u = m.fromUser || m.user || {};
-    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}</small></div></div>`;
+    const acts = mine && m.messageId ? `<span class="macts"><button type="button" data-act="msgedit" data-mid="${m.messageId}" title="עריכה" aria-label="ערוך הודעה">${ico('pencil')}</button><button type="button" data-act="msgdel" data-mid="${m.messageId}" title="מחיקה" aria-label="מחק הודעה">${ico('trash')}</button></span>` : '';
+    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.edited ? '<i class="medited">נערכה</i>' : ''}${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}${acts}</small></div></div>`;
   };
+  /* ---- עריכה ומחיקה של הודעות שלי ---- */
+  const msgById = mid => S._chat && S._chat.msgs.find(m => String(m.messageId) === String(mid));
+  function msgEdit(mid) {
+    const c = S._chat, m = msgById(mid), row = $('.msg[data-mid="' + mid + '"]'); if (!c || !m || !row || c.editing) return;
+    let raw = m.cleanedContent;
+    if (raw == null) { const t = document.createElement('div'); t.innerHTML = m.content || ''; raw = t.textContent || ''; }
+    c.editing = String(mid);
+    const bub = $('.bub', row); bub.dataset.old = bub.innerHTML;
+    bub.innerHTML = `<textarea class="medit" dir="auto" rows="2"></textarea><div class="medbtns"><button type="button" class="btn btn-primary" data-act="msgsave" data-mid="${mid}">שמירה</button><button type="button" class="btn" data-act="msgcancel" data-mid="${mid}">ביטול</button></div>`;
+    const ta = $('textarea', bub); ta.value = raw; ta.style.height = Math.min(220, ta.scrollHeight + 2) + 'px'; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.addEventListener('keydown', e => { if (e.key === 'Escape') msgCancel(mid); else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); msgSave(mid); } });
+  }
+  function msgCancel(mid) {
+    const c = S._chat; if (c) c.editing = null;
+    const bub = $('.msg[data-mid="' + mid + '"] .bub'); if (bub && bub.dataset.old != null) { bub.innerHTML = bub.dataset.old; delete bub.dataset.old; updateReceipts(); }
+  }
+  async function msgSave(mid) {
+    const c = S._chat, row = $('.msg[data-mid="' + mid + '"]'); if (!c || !row) return;
+    const ta = $("textarea", row), text = ta.value.trim();
+    if (!text) { toast('אי אפשר לשמור הודעה ריקה. כדי להסיר אותה, מחק אותה.', 'err'); return; }
+    const sv = $('[data-act=msgsave]', row); sv.disabled = true;
+    try {
+      await write('PUT', '/chats/' + c.id + '/messages/' + mid, { message: text });
+      c.editing = null;
+      const d = await roomApi(c.id); mergeMsgs(d.messages || []);
+      renderMsgs(true); toast('ההודעה עודכנה');
+    } catch (x) { toast(x.message || 'העריכה נכשלה', 'err'); sv.disabled = false; }
+  }
+  async function msgDelete(mid) {
+    const c = S._chat; if (!c || c.editing) return;
+    if (!confirm('למחוק את ההודעה? אי אפשר לשחזר אותה.')) return;
+    try {
+      await write('DELETE', '/chats/' + c.id + '/messages/' + mid);
+      c.msgs = c.msgs.filter(m => String(m.messageId) !== String(mid)); c.total = Math.max(0, c.total - 1);
+      renderMsgs(true); toast('ההודעה נמחקה');
+    } catch (x) { toast(x.message || 'המחיקה נכשלה', 'err'); }
+  }
   /* ---- אישורי קריאה (תוסף chatReadReceipts של הפורום): ✓ נשלח, ✓✓ נקרא ---- */
   async function loadReadState(id) {
     try {
@@ -1091,7 +1130,7 @@
       const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)); mergeMsgs(d.messages || []);
       const fresh = c.msgs.filter(m => !had.has(m.messageId) && !isMine(m));
       if (fresh.length && !c.divTs) c.divTs = fresh[0].timestamp;
-      if (c.msgs.length !== n) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
+      if (c.msgs.length !== n && !c.editing) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
       initReceipts(id);
     } catch (e) { /* ננסה שוב */ }
   }
@@ -1313,6 +1352,10 @@
       else if (act === 'closecomp') { const f = $('#replyForm'); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; delete f.dataset.toPid; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'vote') doVote(el);
+      else if (act === 'msgedit') msgEdit(el.dataset.mid);
+      else if (act === 'msgsave') msgSave(el.dataset.mid);
+      else if (act === 'msgcancel') msgCancel(el.dataset.mid);
+      else if (act === 'msgdel') msgDelete(el.dataset.mid);
       else if (act === 'bookmark') doBookmark(el);
       else if (act === 'copylink') { const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
       else if (act === 'quote') {
