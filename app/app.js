@@ -25,6 +25,8 @@
   /* ---------------- כלי עזר ---------------- */
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  // טקסטים שהפורום מחזיר כמפתח תרגום גולמי ([[topic:post-is-deleted]]) ולא מתורגמים בשרת
+  const PH = { 'topic:post-is-deleted': 'פוסט זה נמחק', 'topic:topic-is-deleted': 'נושא זה נמחק', 'topic:post_is_deleted': 'פוסט זה נמחק' };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const _ta = document.createElement('textarea');
   const dec = s => { _ta.innerHTML = String(s ?? ''); return _ta.value; };
@@ -435,7 +437,7 @@
       else ({ html, title } = { html: errorView({ status: 404 }), title: 'לא נמצא' });
       if (token !== navToken) return;
       // תמונות (אימוג'י ועוד) שהפורום מחזיר עם כתובת מוחלטת של otzaria.org: הופכים ליחסית כדי שייטענו גם מ-origin אחר
-      view.innerHTML = String(html).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/');
+      view.innerHTML = String(html).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/').replace(/\[\[([a-z-]+:[a-z_-]+)\]\]/g, (m, k) => PH[k] || m);
       document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
       afterRender(a, b);
     } catch (e) {
