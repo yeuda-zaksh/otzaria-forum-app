@@ -70,8 +70,6 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         /* ---------------- מגש מערכת, התראות והפעלה עם Windows ---------------- */
         // האפליקציה יכולה להמשיך לרוץ ברקע (סמל במגש) ולהציג התראות Windows על התראות והודעות חדשות.
         // הממשק מזהה אירועים חדשים ושולח "notify:כותרת\u001fתוכן\u001fנתיב"; לחיצה על ההתראה פותחת את החלון ומנווטת לנתיב.
-        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunName = "OtzariaForum";
         NotifyIcon tray;
         ToolStripMenuItem miNotify, miAutostart, miTray;
         bool optNotify = true, optTray = true, trayTipShown;
@@ -80,24 +78,9 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         string pendingPath = "";
         EventWaitHandle showEvent;
 
-        public static bool AutostartEnabled()
-        {
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) { return k != null && k.GetValue(RunName) != null; } }
-            catch (Exception) { return false; }
-        }
+        public static bool AutostartEnabled() { return Autostart.Enabled(); }
 
-        static void SetAutostart(bool on)
-        {
-            try
-            {
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
-                {
-                    if (on) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\" --background");
-                    else k.DeleteValue(RunName, false);
-                }
-            }
-            catch (Exception) { }
-        }
+        static void SetAutostart(bool on) { Autostart.Set(on, Application.ExecutablePath); }
 
         string SettingsFile { get { return Path.Combine(userDir, "settings.txt"); } }
 

@@ -50,26 +50,9 @@ namespace OtzariaSetup
         static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); } }
         public static string InstalledExe { get { return Path.Combine(InstallDir, ExeName); } }
 
-        // הפעלה עם Windows: ערך תחת HKCU\...\Run (לכל משתמש, בלי הרשאות מנהל). האפליקציה נפתחת ישר למגש המערכת (--background)
-        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunName = "OtzariaForum";
-        public static bool AutostartOn()
-        {
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) { return k != null && k.GetValue(RunName) != null; } }
-            catch (Exception) { return false; }
-        }
-        public static void SetAutostart(bool on)
-        {
-            try
-            {
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
-                {
-                    if (on) k.SetValue(RunName, "\"" + InstalledExe + "\" --background");
-                    else k.DeleteValue(RunName, false);
-                }
-            }
-            catch (Exception) { }
-        }
+        // הפעלה עם Windows: קיצור דרך בתיקיית Startup של המשתמש (הלוגיקה משותפת עם האפליקציה, ב-version.cs). נפתחת ישר למגש (--background)
+        public static bool AutostartOn() { return OtzariaForum.Autostart.Enabled(); }
+        public static void SetAutostart(bool on) { OtzariaForum.Autostart.Set(on, InstalledExe); }
 
         public static bool AppRunning() { return Process.GetProcessesByName("OtzariaForum").Length > 0; }
 
@@ -192,14 +175,26 @@ namespace OtzariaSetup
             SetAutostart(false);
             try { Registry.CurrentUser.DeleteSubKeyTree(RegPath, false); } catch (Exception) { }
             try { if (Directory.Exists(UserDataDir)) Directory.Delete(UserDataDir, true); } catch (Exception) { }
-            // תיקיית ההתקנה כוללת את הקובץ שרץ כעת, ולכן נמחקת בתהליך נפרד אחרי היציאה
+            // מוחקים את כל תיקיית ההתקנה חוץ מהקובץ שרץ כעת (uninstall.exe): אי אפשר למחוק קובץ שרץ, ובכוונה לא מפעילים תהליך חיצוני
+            // (cmd/ping) כדי למחוק אותו. הוא נשאר בתיקייה קטנה, ונדרס בהתקנה הבאה.
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + InstallDir + "\"");
-                psi.CreateNoWindow = true;
-                psi.UseShellExecute = false;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-                Process.Start(psi);
+                string self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+                string dir = InstallDir;
+                if (Directory.Exists(dir))
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                    {
+                        if (string.Equals(Path.GetFullPath(f), self, StringComparison.OrdinalIgnoreCase)) continue;
+                        try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } catch (Exception) { }
+                    }
+                    string[] subs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories);
+                    Array.Sort(subs, delegate (string a, string b) { return b.Length.CompareTo(a.Length); }); // הפנימיות קודם
+                    foreach (string d in subs)
+                    {
+                        try { Directory.Delete(d, false); } catch (Exception) { }
+                    }
+                }
             }
             catch (Exception) { }
         }
