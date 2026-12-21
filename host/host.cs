@@ -5,6 +5,9 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -120,6 +123,88 @@ namespace OtzariaForum
                 };
             }
             core.Navigate(Entry);
+            if (selftest == null) { var ignored = CheckForUpdateAsync(); }
+        }
+
+        /* ---------------- עדכון התוכנה ---------------- */
+        // בכל הפעלה בודקים ב-GitHub Releases אם יצאה גרסה חדשה, ומציעים לעדכן. שגיאות רשת מתעלמים מהן בשקט.
+        static string ApiUrl { get { return "https://api.github.com/repos/" + AppInfo.Repo + "/releases/latest"; } }
+        static string ReleasePrefix { get { return "https://github.com/" + AppInfo.Repo + "/releases/download/"; } }
+
+        static WebClient NewClient()
+        {
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | ServicePointManager.SecurityProtocol; // TLS 1.2
+            var wc = new WebClient();
+            wc.Encoding = Encoding.UTF8;
+            wc.Headers[HttpRequestHeader.UserAgent] = "OtzariaForum/" + AppInfo.Version;
+            return wc;
+        }
+
+        async Task CheckForUpdateAsync()
+        {
+            try
+            {
+                await Task.Delay(4000); // לא מפריעים לטעינה הראשונית
+                string json = await Task.Run(() =>
+                {
+                    try { using (WebClient wc = NewClient()) { return wc.DownloadString(ApiUrl); } }
+                    catch (Exception) { return null; }
+                });
+                if (json == null) return;
+                Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9][0-9.]*)\"");
+                Match asset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+OtzariaForum-Setup\\.exe)\"");
+                if (!tag.Success || !asset.Success) return;
+                Version latest, current;
+                if (!Version.TryParse(tag.Groups[1].Value, out latest) || !Version.TryParse(AppInfo.Version, out current) || latest <= current) return;
+                string url = asset.Groups[1].Value;
+                if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
+                DialogResult r = MessageBox.Show(
+                    "יצאה גרסה חדשה של פורום אוצריא: " + latest + " (הגרסה שלך: " + current + ").\r\n\r\nלעדכן עכשיו? האפליקציה תיסגר ותיפתח מחדש.",
+                    "עדכון זמין", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
+                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                if (r != DialogResult.Yes) return;
+                await DownloadAndInstallAsync(url);
+            }
+            catch (Exception) { }
+        }
+
+        async Task DownloadAndInstallAsync(string url)
+        {
+            string title = Text;
+            string dir = Path.Combine(Path.GetTempPath(), "OtzariaForum-Update");
+            string file = Path.Combine(dir, "OtzariaForum-Setup.exe");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                Text = "מוריד עדכון...";
+                UseWaitCursor = true;
+                await Task.Run(() => { using (WebClient wc = NewClient()) { wc.DownloadFile(url, file); } });
+                if (new FileInfo(file).Length < 100 * 1024) throw new IOException("הקובץ שהורד אינו תקין");
+            }
+            catch (Exception ex)
+            {
+                UseWaitCursor = false; Text = title;
+                if (MessageBox.Show("הורדת העדכון נכשלה:\r\n" + ex.Message + "\r\n\r\nלפתוח את דף ההורדה בדפדפן?", "פורום אוצריא",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
+                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes)
+                    OpenExternal("https://github.com/" + AppInfo.Repo + "/releases/latest");
+                return;
+            }
+            UseWaitCursor = false;
+            try
+            {
+                var psi = new ProcessStartInfo(file, "/update");
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Text = title;
+                MessageBox.Show("לא ניתן להפעיל את העדכון:\r\n" + ex.Message, "פורום אוצריא", MessageBoxButtons.OK, MessageBoxIcon.Error,
+                    MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                return;
+            }
+            Close(); // ההתקנה השקטה תתקין ותפתח את האפליקציה מחדש
         }
 
         // מגיש את קבצי הממשק מהתיקייה app ליד ה-exe

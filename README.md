@@ -36,3 +36,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## הערות
 - הפרויקט אינו רשמי ואינו קשור לצוות אוצריא.
 - אין בקוד סיסמאות או מפתחות; ההתחברות מתבצעת מול הפורום עצמו.
+
+## עדכון אוטומטי
+בכל הפעלה האפליקציה בודקת ב-GitHub Releases של המאגר אם יצאה גרסה חדשה, ומציעה לעדכן. הגרסה הנוכחית נמצאת ב-`host/version.cs`.
+
+לפרסום עדכון: מעלים את המספר ב-`host/version.cs`, מריצים `build.ps1`, ויוצרים Release עם תגית `v<מספר>` ועם הקובץ `release\OtzariaForum-Setup.exe` (בשם `OtzariaForum-Setup.exe`).

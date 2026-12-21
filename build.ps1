@@ -11,7 +11,7 @@ $ico = "build\icon.ico"
 Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force dist\app | Out-Null
 & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /out:dist\OtzariaForum.exe /win32icon:$ico /win32manifest:host\app.manifest `
-  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll host\host.cs
+  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll host\host.cs host\version.cs
 if ($LASTEXITCODE -ne 0) { throw 'קימפול האפליקציה נכשל' }
 Copy-Item "$wv\lib\net462\Microsoft.Web.WebView2.Core.dll", "$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$wv\runtimes\win-x64\native\WebView2Loader.dll" dist\
 Copy-Item $ico dist\icon.ico
@@ -32,7 +32,7 @@ try {
 # 3. Setup.exe עם ה-payload מוטמע
 New-Item -ItemType Directory -Force release | Out-Null
 & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /out:release\OtzariaForum-Setup.exe /win32icon:$ico /win32manifest:host\app.manifest `
-  /resource:payload.zip,payload.zip /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll host\setup.cs
+  /resource:payload.zip,payload.zip /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll host\setup.cs host\version.cs
 if ($LASTEXITCODE -ne 0) { throw 'קימפול ההתקנה נכשל' }
 Remove-Item payload.zip -Force
 Get-Item release\OtzariaForum-Setup.exe | Select-Object Name, Length

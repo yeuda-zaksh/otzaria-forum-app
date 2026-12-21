@@ -16,7 +16,9 @@ namespace OtzariaSetup
     {
         public const string AppName = "פורום אוצריא";
         public const string ExeName = "OtzariaForum.exe";
-        public const string Version = "1.0.0";
+        public const string Version = OtzariaForum.AppInfo.Version;
+        public static bool HasDesktopLink { get { return File.Exists(DesktopLink); } }
+        public static bool HasStartLink { get { return File.Exists(StartMenuLink); } }
         const string RegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OtzariaForum";
         const string WebView2Guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
@@ -340,10 +342,11 @@ namespace OtzariaSetup
         [STAThread]
         static int Main(string[] args)
         {
-            bool quiet = false, uninstall = false;
+            bool quiet = false, uninstall = false, update = false;
             foreach (string a in args)
             {
                 string l = a.ToLowerInvariant();
+                if (l == "/update") { update = true; quiet = true; } // עדכון מתוך האפליקציה: שקט, שומר קיצורי דרך קיימים ופותח מחדש
                 if (l == "/s" || l == "/silent" || l == "/quiet") quiet = true;
                 if (l == "/uninstall" || l == "/u") uninstall = true;
             }
@@ -364,7 +367,9 @@ namespace OtzariaSetup
                 try
                 {
                     Core.KillApp();
-                    Core.Install(true, true, delegate (int p, string m) { });
+                    bool desk = update ? Core.HasDesktopLink : true, start = update ? Core.HasStartLink : true;
+                    Core.Install(desk, start, delegate (int p, string m) { });
+                    if (update) { try { Process.Start(new ProcessStartInfo(Core.InstalledExe) { UseShellExecute = true }); } catch (Exception) { } }
                     return 0;
                 }
                 catch (Exception) { return 2; }
