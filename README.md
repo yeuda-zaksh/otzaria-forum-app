@@ -40,4 +40,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## עדכון אוטומטי
 בכל הפעלה האפליקציה בודקת ב-GitHub Releases של המאגר אם יצאה גרסה חדשה, ומציעה לעדכן. הגרסה הנוכחית נמצאת ב-`host/version.cs`.
 
-לפרסום עדכון: מעלים את המספר ב-`host/version.cs`, מריצים `build.ps1`, ויוצרים Release עם תגית `v<מספר>` ועם הקובץ `release\OtzariaForum-Setup.exe` (בשם `OtzariaForum-Setup.exe`).
+### פרסום גרסה (אוטומטי)
+ב-GitHub: לשונית **Actions** ← **פרסום גרסה** ← **Run workflow**, ובוחרים את מספר הגרסה (למשל `0.2.0`). התהליך בונה את ההתקנה, מעלה את המספר ב-`host/version.cs` (commit ל-`main`) ומפרסם Release עם התגית `v<מספר>` והקובץ `OtzariaForum-Setup.exe`. אפשר להוסיף "מה חדש" (אחרת הוא נוצר מה-commits) ולסמן גרסת ניסיון, שהאפליקציות לא יציעו לעדכן אליה. הקובץ: `.github/workflows/release.yml`.
+
+### פרסום גרסה (ידני)
+מריצים `.\build.ps1 -Version <מספר>` ויוצרים Release עם תגית `v<מספר>` ועם הקובץ `release\OtzariaForum-Setup.exe`.

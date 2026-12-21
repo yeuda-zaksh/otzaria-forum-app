@@ -1,0 +1,93 @@
+# פרסום גרסה חדשה: מריצים ידנית מלשונית Actions, בוחרים מספר גרסה, והתהליך בונה את ההתקנה,
+# מעלה את המספר ב-host/version.cs (commit ל-main) ומפרסם GitHub Release עם התגית v<מספר>
+# והקובץ OtzariaForum-Setup.exe. האפליקציות המותקנות מזהות אותו ומציעות עדכון.
+name: פרסום גרסה
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'מספר הגרסה לפרסום (למשל 0.2.0)'
+        required: true
+        type: string
+      notes:
+        description: 'מה חדש בגרסה (לא חובה; אם ריק נוצר אוטומטית מה-commits)'
+        required: false
+        type: string
+      prerelease:
+        description: 'סימון כגרסת ניסיון (האפליקציות לא יציעו אותה לעדכון)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  WEBVIEW2_VERSION: 1.0.2792.45
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: בדיקת מספר הגרסה
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+(\.\d+){0,2}$') {
+            throw "מספר גרסה לא תקין: '$($env:VERSION)'. דוגמה: 1.2.0"
+          }
+          gh release view "v$($env:VERSION)" --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "הגרסה v$($env:VERSION) כבר פורסמה. בחר מספר אחר." }
+          $global:LASTEXITCODE = 0
+
+      - name: הורדת הקוד
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: הורדת חבילת WebView2
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'wv2.zip'
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$($env:WEBVIEW2_VERSION)" -OutFile $zip
+          Expand-Archive $zip -DestinationPath host\pkg\wv2 -Force
+
+      - name: בנייה
+        shell: pwsh
+        run: .\build.ps1 -Version '${{ inputs.version }}'
+
+      - name: עדכון המספר ב-main
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add host/version.cs
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m 'גרסה ${{ inputs.version }}'
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw 'הדחיפה ל-main נכשלה (ייתכן ש-main השתנה בינתיים). הרץ שוב.' }
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: פרסום ה-Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          $ra = @("v$($env:VERSION)", 'release\OtzariaForum-Setup.exe', '--target', $sha, '--title', "גרסה $($env:VERSION)")
+          if ($env:NOTES) { $ra += @('--notes', $env:NOTES) } else { $ra += '--generate-notes' }
+          if ($env:PRERELEASE -eq 'true') { $ra += '--prerelease' }
+          gh release create @ra
+          if ($LASTEXITCODE -ne 0) { throw 'יצירת ה-Release נכשלה' }

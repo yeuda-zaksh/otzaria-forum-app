@@ -299,8 +299,11 @@
   }
   async function refreshUnreadTopics() {
     if (!S.me) { S.unreadTopics = 0; updateUnreadNav(); return; }
-    try { const n = await api('/unread/total', { fresh: true }); S.unreadTopics = typeof n === 'number' ? n : (+n || 0); } catch (e) { S.unreadTopics = 0; }
+    const was = S.unreadTopics;
+    try { const n = await api('/unread/total', { fresh: true }); S.unreadTopics = typeof n === 'number' ? n : (+n || 0); } catch (e) { return; }
     updateUnreadNav();
+    // המונה השתנה והמשתמש צופה ברשימת נושאים: מרעננים אותה שקט, כדי שההודעה החדשה תופיע בלי רענון ידני
+    if (was != null && S.unreadTopics !== was && /^#\/(?:(?:recent|unread|popular|unsolved)(?:\?.*)?|category\/.*|)$/.test(location.hash || '#/') && !$('#layer .dialog') && !$('#pop')) route(true);
   }
   function updateBell() { const d = $('#bellDot'); if (d) { d.hidden = !S.unread; d.textContent = S.unread > 9 ? '9+' : S.unread; } }
   function setActiveNav() {
@@ -403,9 +406,11 @@
 
   /* ---------------- נתב ---------------- */
   let navToken = 0;
-  async function route() {
+  // silent: רענון של המסך הנוכחי במקום, בלי שלד טעינה ובלי לקפוץ לראש העמוד (לרשימות שמתעדכנות ברקע)
+  async function route(silent) {
     const token = ++navToken;
-    closePop(); clearInterval(chatTimer);
+    if (!silent) closePop();
+    clearInterval(chatTimer);
     const raw = location.hash || '#/';
     const [path, qs] = raw.slice(1).split('?');
     const q = new URLSearchParams(qs || '');
@@ -416,8 +421,9 @@
     const cm = raw.match(/^#\/chats?(?:\/(\d+))?\/?$/);
     if (S.me && cm && $('.chatapp') && await chatSwap(cm[1] || null, token)) return;
     if (token !== navToken) return;
-    view.innerHTML = skeleton();
-    scrollTo(0, 0);
+    const keepY = silent ? scrollY : 0;
+    if (silent) cache.clear(); // בלי זה היינו מקבלים את הרשימה השמורה מלפני רגע
+    if (!silent) { view.innerHTML = skeleton(); scrollTo(0, 0); }
     try {
       const [a, b, c] = parts;
       let html, title = 'פורום אוצריא';
@@ -440,8 +446,10 @@
       view.innerHTML = String(html).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/').replace(/\[\[([a-z-]+:[a-z_-]+)\]\]/g, (m, k) => PH[k] || m);
       document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
       afterRender(a, b);
+      if (silent) scrollTo(0, keepY);
     } catch (e) {
       if (token !== navToken) return;
+      if (silent) return; // רענון שקט שנכשל: משאירים את מה שמוצג
       view.innerHTML = errorView(e);
       document.title = 'פורום אוצריא';
     }
