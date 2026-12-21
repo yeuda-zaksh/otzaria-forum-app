@@ -27,6 +27,8 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   // טקסטים שהפורום מחזיר כמפתח תרגום גולמי ([[topic:post-is-deleted]]) ולא מתורגמים בשרת
   const PH = { 'topic:post-is-deleted': 'פוסט זה נמחק', 'topic:topic-is-deleted': 'נושא זה נמחק', 'topic:post_is_deleted': 'פוסט זה נמחק' };
+  // תיקוני HTML שהפורום מחזיר: תמונות עם כתובת מוחלטת של otzaria.org הופכות ליחסיות (כדי שייטענו גם מ-origin אחר), ומפתחות תרגום גולמיים מוחלפים
+  const fixHtml = h => String(h).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/').replace(/\[\[([a-z-]+:[a-z_-]+)\]\]/g, (m, k) => PH[k] || m);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const _ta = document.createElement('textarea');
   const dec = s => { _ta.innerHTML = String(s ?? ''); return _ta.value; };
@@ -443,7 +445,7 @@
       else ({ html, title } = { html: errorView({ status: 404 }), title: 'לא נמצא' });
       if (token !== navToken) return;
       // תמונות (אימוג'י ועוד) שהפורום מחזיר עם כתובת מוחלטת של otzaria.org: הופכים ליחסית כדי שייטענו גם מ-origin אחר
-      view.innerHTML = String(html).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/').replace(/\[\[([a-z-]+:[a-z_-]+)\]\]/g, (m, k) => PH[k] || m);
+      view.innerHTML = fixHtml(html);
       document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
       afterRender(a, b);
       if (silent) scrollTo(0, keepY);
@@ -539,7 +541,7 @@
         <a href="${userHref(u)}">${avatar(u, 48)}</a>
         <div class="post-who"><a class="uname" href="${userHref(u)}">${T(u.displayname || u.username)}</a>${groups(u)}
           <span class="muted">${u.postcount ? fmt(u.postcount) + ' הודעות' : ''}</span></div>
-        <div class="post-time" title="${gdate(p.timestamp)}"><a href="#/topic/${d.tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${d.pagination.currentPage}">${hdate(p.timestamp)} · ${ago(p.timestamp)}</a>${p.edited ? '<small>נערך</small>' : ''}</div>
+        <div class="post-time" title="${gdate(p.timestamp)}"><a href="${BASE}/post/${p.pid}">${hdate(p.timestamp)} · ${ago(p.timestamp)}</a>${p.edited ? '<small>נערך</small>' : ''}</div>
       </header>
       <div class="prose" dir="auto">${p.content}</div>
       ${p.polls && p.polls.length ? `<div class="pollnote">${ico('poll')}בפוסט הזה יש סקר. <a href="${BASE}/post/${p.pid}" data-ext target="_blank" rel="noopener">להצבעה ולתוצאות, פתח בפורום המלא</a></div>` : ''}
@@ -569,10 +571,11 @@
       const pg = Math.floor(idx / per) + 1;
       if (pg > 1) {
         d = await api(path(pg));
-        try { history.replaceState(null, '', `#/topic/${tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${pg}`); } catch (e) { /* */ }
+        page = pg;
       }
       S._focusIdx = idx;
     }
+    S._tp = { tid: d.tid, slug: String(d.slug || '').split('/')[1] || '', lo: (d.pagination && d.pagination.currentPage) || page, hi: (d.pagination && d.pagination.currentPage) || page, count: (d.pagination && d.pagination.pageCount) || 1, busy: false };
     const base = `#/topic/${tid}/${enc(String(d.slug || '').split('/')[1] || '')}`;
     const canReply = S.me && d.privileges && d.privileges['topics:reply'];
     const html = `<div class="wrap narrow">
@@ -582,11 +585,12 @@
         <div class="trow-meta">${catChip(d.category)}${(d.tags || []).map(tagChip).join('')}</div>
         <div class="tstats"><span>${ico('msg')}${fmt(d.postcount)} הודעות</span><span>${ico('eye')}${fmt(d.viewcount)} צפיות</span><span>${ico('users')}${fmt(d.postercount)} משתתפים</span>
           <a class="more" data-ext href="${BASE}/topic/${tid}" target="_blank" rel="noopener">${ico('ext')}פתח בפורום המלא</a></div>
-        ${canReply ? `<div class="thead-act"><button class="btn btn-primary" type="button" data-act="opencomp">${ico('reply')}תגובה</button></div>` : ''}
       </header>
+      <div class="tbar"><b class="vilna" title="${esc(dec(d.title))}">${T(d.title)}</b>${canReply ? `<button class="btn btn-primary" type="button" data-act="opencomp">${ico('reply')}תגובה</button>` : ''}</div>
       ${canReply ? composer(d) : ''}
+      <div id="tTop" class="tsent"></div>
       <div class="posts">${(d.posts || []).map(p => postCard(p, d)).join('')}</div>
-      ${pager(d.pagination, base)}
+      <div id="tBot" class="tsent"></div>
       ${canReply ? quickReply(d) : replyGate(d)}
     </div>`;
     S._topic = d;
@@ -843,9 +847,9 @@
   function afterRender(a) {
     if (a === 'topic' && S._focusIdx != null) {
       const el = $(`.post[data-idx="${S._focusIdx}"]`); S._focusIdx = null;
-      if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
+      if (el) { el.scrollIntoView({ block: 'start', behavior: 'instant' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
     }
-    if (a === 'topic') setTimeout(trackRead, 800);
+    if (a === 'topic') { setTimeout(trackRead, 800); setTimeout(initTopicScroll, 400); tbarSync(); }
     if (a === 'chat') {
       renderMsgs(false); initReceipts(b);
       const m = $('#msgs');
@@ -880,8 +884,23 @@
       const body = { content, ...pollsOf(f) }; if (f.dataset.toPid) body.toPid = +f.dataset.toPid;
       await write('POST', `/topics/${f.dataset.tid}`, body);
       toast('התגובה פורסמה', 'ok');
-      const d = S._topic, per = S.cfg.postsPerPage || 20, last = Math.max(1, Math.ceil(((d.postcount || 0) + 1) / per));
-      const target = `#/topic/${d.tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${last}`;
+      const tp = S._tp, d = S._topic;
+      if (tp && tp.hi >= tp.count) {
+        // אנחנו בסוף הנושא: מוסיפים את התגובה החדשה למסך בלי לטעון מחדש
+        ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true }));
+        if (f.id === 'replyForm') { delete f.dataset.toPid; const rt = $('#replyTo'); if (rt) rt.textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const ob = $('[data-act=opencomp]'); if (ob) ob.hidden = false; }
+        else ta.style.height = 'auto';
+        const nd = await api(topicPath(tp, tp.hi), { fresh: true }), cnt = (nd.pagination && nd.pagination.pageCount) || tp.count;
+        addPosts(nd.posts, 'end', true);
+        while (tp.hi < cnt) { const x = await api(topicPath(tp, tp.hi + 1), { fresh: true }); tp.hi++; addPosts(x.posts, 'end', true); }
+        tp.count = cnt; topicStats(nd);
+        const el = $$('.post[data-pid]').pop(); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        btn.disabled = false;
+        return;
+      }
+      S._jump = d.postcount || 0; // הפוסט החדש יהיה האחרון
+      const per = S.cfg.postsPerPage || 20, lastPg = Math.max(1, Math.ceil(((d.postcount || 0) + 1) / per));
+      const target = `#/topic/${d.tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${lastPg}`;
       if (location.hash === target) route(); else location.hash = target;
     } catch (x) { toast(x.message || 'לא הצלחנו לפרסם את התגובה', 'err'); btn.disabled = false; }
   }
@@ -1376,6 +1395,98 @@
     }
     return { emit };
   })();
+  /* ---------------- נושא בגלילה אחת (בלי עמודים) + עדכון חי ---------------- */
+  const topicPath = (tp, pg) => `/topic/${tp.tid}${tp.slug ? '/' + enc(tp.slug) : ''}${pg > 1 ? '?page=' + pg : ''}`;
+  function decoratePosts(nodes) {
+    nodes.forEach(n => {
+      $$('button.extended-markdown-spoiler', n).forEach(b => { const t = Array.from(b.childNodes).find(x => x.nodeType === 3 && /Spoiler/i.test(x.textContent)); if (t) t.textContent = ' ספויילר '; });
+      $$('.prose a[href]', n).forEach(l => { const h = l.getAttribute('href') || ''; if (/^https?:\/\//i.test(h) && !h.includes(location.host) && !internalLink(h)) { l.target = '_blank'; l.rel = 'noopener noreferrer'; } });
+    });
+  }
+  // מוסיף לדף פוסטים שעדיין לא מוצגים; mode: 'end' בסוף, 'start' בהתחלה (בלי להזיז את מה שהמשתמש רואה)
+  function addPosts(posts, mode, flash) {
+    const box = $('.posts'), ctx = S._topic; if (!box || !ctx) return [];
+    const have = new Set($$('.post[data-pid]', box).map(x => String(x.dataset.pid)));
+    const fresh = (posts || []).filter(p => !have.has(String(p.pid)));
+    if (!fresh.length) return [];
+    const holder = document.createElement('div'); holder.innerHTML = fixHtml(fresh.map(p => postCard(p, ctx)).join(''));
+    const nodes = Array.from(holder.children);
+    if (mode === 'start') {
+      const anchor = box.firstElementChild, y = anchor ? anchor.getBoundingClientRect().top : 0; // שומרים את מקום הקריאה: מוסיפים מעל החלון ומחזירים את הגלילה
+      const first = box.firstChild; nodes.forEach(n => box.insertBefore(n, first));
+      if (anchor) scrollBy({ top: anchor.getBoundingClientRect().top - y, behavior: 'instant' });
+    } else nodes.forEach(n => box.appendChild(n));
+    if (flash) nodes.forEach(n => { n.classList.add('flash'); setTimeout(() => n.classList.remove('flash'), 2400); });
+    decoratePosts(nodes);
+    return fresh;
+  }
+  function topicStats(d) {
+    const st = $('.tstats span'); if (st && d) st.innerHTML = `${ico('msg')}${fmt(d.postcount)} הודעות`;
+    if (S._topic && d) S._topic.postcount = d.postcount;
+  }
+  async function loadTopicMore(dir) {
+    const tp = S._tp, m = location.hash.match(/^#\/topic\/(\d+)/);
+    if (!tp || tp.busy || !m || String(tp.tid) !== m[1]) return;
+    const pg = dir === 'up' ? tp.lo - 1 : tp.hi + 1;
+    if (pg < 1 || pg > tp.count) return;
+    tp.busy = true;
+    try {
+      const d = await api(topicPath(tp, pg), { fresh: true });
+      if (S._tp !== tp) return; // בינתיים עברנו לנושא אחר
+      tp.count = (d.pagination && d.pagination.pageCount) || tp.count;
+      if (dir === 'up') { tp.lo = pg; addPosts(d.posts, 'start'); } else { tp.hi = pg; addPosts(d.posts, 'end'); }
+      topicStats(d);
+    } catch (e) { /* ננסה שוב בגלילה הבאה */ }
+    tp.busy = false;
+    // אם עדיין רואים את קצה הרשימה, ממשיכים לטעון
+    setTimeout(() => topicEdges(), 50);
+  }
+  function topicEdges(allowUp) {
+    const tp = S._tp; if (!tp || !location.hash.startsWith('#/topic/')) return;
+    const top = $('#tTop'), bot = $('#tBot'); if (!top || !bot) return;
+    if (bot.getBoundingClientRect().top < innerHeight + 700) loadTopicMore('down');
+    if (allowUp && tp.lo > 1 && top.getBoundingClientRect().bottom > -700) loadTopicMore('up');
+  }
+  function initTopicScroll() { topicEdges(); }
+  // שם הנושא בסרגל הנעוץ מוצג רק אחרי שהכותרת הגדולה נגללה החוצה (כדי שלא יהיה כפול)
+  function tbarSync() { const h = $('.thead'), b = $('.tbar'); if (h && b) b.classList.toggle('atop', h.getBoundingClientRect().bottom > (parseFloat(getComputedStyle(b).top) || 0)); }
+  let lastY = 0;
+  addEventListener('scroll', () => { tbarSync(); const up = scrollY < lastY; lastY = scrollY; if (S._tp && location.hash.startsWith('#/topic/')) topicEdges(up || scrollY < 300); }, { passive: true });
+
+  let topicPolling = false;
+  // בודק פוסטים חדשים בסוף הנושא. אם המשתמש כבר בסוף, מוסיפים אותם מיד; אחרת רק מעדכנים את המונה
+  async function pollTopic() {
+    const tp = S._tp, m = location.hash.match(/^#\/topic\/(\d+)/), box = $('.posts');
+    if (document.hidden || topicPolling || !tp || !m || !box || String(tp.tid) !== m[1] || !S._topic) return;
+    topicPolling = true;
+    try {
+      const atEnd = tp.hi >= tp.count;
+      const d = await api(topicPath(tp, atEnd ? tp.hi : tp.count), { fresh: true });
+      if (S._tp !== tp || $('.posts') !== box) return;
+      const newCount = (d.pagination && d.pagination.pageCount) || tp.count;
+      if (atEnd) {
+        const fresh = addPosts(d.posts, 'end', true);
+        if (fresh.length && fresh.some(p => !S.me || p.uid !== S.me.uid)) toast(fresh.length === 1 ? 'תגובה חדשה בנושא' : fresh.length + ' תגובות חדשות בנושא');
+        // נוצר עמוד חדש אחרי העמוד האחרון שנטען
+        let guard = 0;
+        while (tp.hi < newCount && guard++ < 5) {
+          const nd = await api(topicPath(tp, tp.hi + 1), { fresh: true });
+          if (S._tp !== tp) return;
+          tp.hi++; const f2 = addPosts(nd.posts, 'end', true);
+          if (f2.length && f2.some(p => !S.me || p.uid !== S.me.uid)) toast('תגובה חדשה בנושא');
+        }
+      }
+      tp.count = newCount;
+      // לייקים של פוסטים שמוצגים
+      (d.posts || []).forEach(p => {
+        const b = $(`.post[data-pid="${p.pid}"] .vnum b`), vb = b && b.closest('.vote'), n = Number(p.votes) || 0;
+        if (b && vb && !vb.classList.contains('busy') && (parseInt(b.dataset.n, 10) || 0) !== n) { b.dataset.n = n; b.textContent = fmt(n); }
+      });
+      topicStats(d);
+    } catch (e) { /* ננסה שוב בסבב הבא */ } finally { topicPolling = false; }
+  }
+  setInterval(pollTopic, 8000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollTopic(); });
   S._bm = {};
   async function reportRead(tid, upto) {
     if (!S.me || !tid || upto <= (S._bm[tid] || 0)) return;
@@ -1589,7 +1700,7 @@
     document.body.innerHTML = '<div class="boot"><img src="' + LOGO + '" alt=""><div class="spin"></div></div>';
     try { await loadSession(); } catch (e) { document.body.innerHTML = '<div class="boot"><p>לא הצלחנו להתחבר לפורום. בדוק את החיבור לאינטרנט.</p><button class="btn btn-primary" onclick="location.reload()">נסה שוב</button></div>'; return; }
     renderShell();
-    window.addEventListener('hashchange', route);
+    window.addEventListener('hashchange', () => route());
     route();
   }
   init();
