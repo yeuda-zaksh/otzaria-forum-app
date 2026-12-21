@@ -546,7 +546,7 @@
       <footer class="post-f">
         <span class="vote" data-pid="${p.pid}">
           <button class="pact ${p.upvoted ? 'on' : ''}" data-act="vote" data-dir="up" data-pid="${p.pid}" title="לייק (בעד)" aria-label="לייק"${mine ? ' disabled' : ''}>${ico('thumbup')}</button>
-          <b data-n="${Number(p.votes) || 0}">${fmt(p.votes)}</b>
+          <button type="button" class="vnum" data-act="voters" data-pid="${p.pid}" title="מי הצביע?" aria-label="הצג מי הצביע"><b data-n="${Number(p.votes) || 0}">${fmt(p.votes)}</b></button>
           ${d['downvote:disabled'] || (d.privileges && d.privileges['posts:downvote'] === false) ? '' : `<button class="pact ${p.downvoted ? 'on down' : ''}" data-act="vote" data-dir="down" data-pid="${p.pid}" title="דיסלייק (נגד)" aria-label="דיסלייק"${mine ? ' disabled' : ''}>${ico('thumbdown')}</button>`}
         </span>
         <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}" data-slug="${esc(u.userslug || '')}">${ico('reply')}<span>הגב</span></button>
@@ -1412,6 +1412,20 @@
     hostMsg('ready');
   }
 
+  /* ---------------- מי נתן לייק / דיסלייק ---------------- */
+  async function showVoters(el) {
+    if ($('#pop')) { closePop(); return; }
+    popover(el, '<div class="pop-h">מי הצביע</div><div class="pop-b muted">טוען…</div>');
+    try {
+      const d = unwrap(await api(`/v3/posts/${el.dataset.pid}/voters`, { fresh: true }));
+      const rows = (list, icon) => (list || []).map(u => `<a class="pop-i voter" href="#/user/${enc(u.userslug || '')}">${avatar(u, 24)}<span>${T(u.displayname || u.username)}</span>${ico(icon)}</a>`).join('');
+      const up = d.showUpvotes === false ? '' : rows(d.upvoters, 'thumbup'), down = d.showDownvotes ? rows(d.downvoters, 'thumbdown') : '';
+      const hidden = d.showUpvotes === false ? '<div class="pop-b muted">רשימת המצביעים לא מוצגת בפורום.</div>' : '';
+      const body = up + down + hidden || '<div class="pop-b muted">אין הצבעות עדיין.</div>';
+      const p = $('#pop'); if (p) p.innerHTML = `<div class="pop-h">מי הצביע</div>${body}`;
+    } catch (e) { const p = $('#pop'); if (p) p.innerHTML = '<div class="pop-h">מי הצביע</div><div class="pop-b muted">לא ניתן לטעון כרגע.</div>'; }
+  }
+
   /* ---------------- תיוג משתמשים: השלמה אוטומטית אחרי @ (בעורך ובצ'אט) ---------------- */
   const MENTION_TA = 'textarea.edta, #chatText, #quickText';
   const mention = { ta: null, list: [], idx: 0, seq: 0, timer: null };
@@ -1516,6 +1530,7 @@
       else if (act === 'closecomp') { const f = $('#replyForm'); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; delete f.dataset.toPid; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'vote') doVote(el);
+      else if (act === 'voters') { e.stopPropagation(); showVoters(el); }
       else if (act === 'msgedit') msgEdit(el.dataset.mid);
       else if (act === 'msgsave') msgSave(el.dataset.mid);
       else if (act === 'msgcancel') msgCancel(el.dataset.mid);
