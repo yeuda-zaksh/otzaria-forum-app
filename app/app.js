@@ -1,0 +1,1217 @@
+/*
+  פורום אוצריא - ממשק חדש
+  אפליקציית אינטרנט עצמאית שמושכת נתונים מה-API של הפורום (NodeBB) ומציגה אותם בעיצוב אוצריא.
+  רצה על אותו origin של הפורום (/forum/__app/), ולכן ההתחברות והעוגיות של הפורום פועלות כרגיל.
+*/
+(() => {
+  'use strict';
+
+  const BASE = '/forum';
+  const API = BASE + '/api';
+  const API3 = BASE + '/api/v3';
+  const LOGO = BASE + '/assets/uploads/system/site-logo.png';
+  const MAIN_SITE = 'https://otzaria.org/';
+  const S = { me: null, csrf: '', cfg: {}, cats: [], unread: 0, chatUnread: 0 };
+
+  /* ---------------- כלי עזר ---------------- */
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const _ta = document.createElement('textarea');
+  const dec = s => { _ta.innerHTML = String(s ?? ''); return _ta.value; };
+  const T = s => esc(dec(s));
+  const enc = encodeURIComponent;
+  const fmt = n => { n = Number(n) || 0; if (n >= 10000) return Math.round(n / 1000) + 'k'; if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'; return String(n); };
+  const strip = h => dec(String(h ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+  function ago(ts) {
+    const s = (Date.now() - ts) / 1000;
+    if (s < 60) return 'עכשיו';
+    const m = s / 60; if (m < 60) { const n = Math.floor(m); return n === 1 ? 'לפני דקה' : `לפני ${n} דקות`; }
+    const h = m / 60; if (h < 24) { const n = Math.floor(h); return n === 1 ? 'לפני שעה' : n === 2 ? 'לפני שעתיים' : `לפני ${n} שעות`; }
+    const d = h / 24; if (d < 30) { const n = Math.floor(d); return n === 1 ? 'אתמול' : n === 2 ? 'לפני יומיים' : `לפני ${n} ימים`; }
+    const mo = d / 30.4; if (mo < 12) { const n = Math.floor(mo); return n === 1 ? 'לפני חודש' : n === 2 ? 'לפני חודשיים' : `לפני ${n} חודשים`; }
+    const y = Math.floor(mo / 12); return y === 1 ? 'לפני שנה' : y === 2 ? 'לפני שנתיים' : `לפני ${y} שנים`;
+  }
+  function hdate(ts) {
+    try { return new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long', year: 'numeric' }).format(ts); }
+    catch (e) { return new Date(ts).toLocaleDateString('he-IL'); }
+  }
+  function gdate(ts) { return new Date(ts).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' }); }
+
+  const IC = {
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    msg: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+    up: '<path d="m18 15-6-6-6 6"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    next: '<path d="m9 18 6-6-6-6"/>',
+    prev: '<path d="m15 18-6-6 6-6"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/>',
+    bookmark: '<path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+    heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+    pin: '<path d="M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M22 21a7 7 0 0 0-4-6.3"/>',
+    book: '<path d="M2 4h7a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h8z"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    flame: '<path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-6 5-6 9 0 1 .3 1.8 1 2.5-1.5-.3-2.5-1.5-2.5-3C5 15 5 22 12 22z"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/>',
+    ext: '<path d="M14 4h6v6M10 14 20 4M20 14v6H4V4h6"/>',
+    out: '<path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/>',
+    home: '<path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    chat: '<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/>',
+    panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    strike: '<path d="M4 12h16M7.5 6.5C8.3 5.5 9.9 5 12 5c3 0 5 1.2 5 3M16.5 15.5c0 2-2 3.5-4.500 3.500-3 0-5-1.200-5-3"/>',
+    heading: '<path d="M6 4v16M18 4v16M6 12h12"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+    spoiler: '<path d="M3 3l18 18M10.600 6.100A9.600 9.600 0 0 1 12 6c6.500 0 10 6 10 6a17 17 0 0 1-3.200 3.700M6.400 7.600A17 17 0 0 0 2 12s3.500 6 10 6c1.500 0 2.800-.3 4-.8"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-5M12 8h.01"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2.200-.5-1.200.3-2.300 1.600-2.300H17a4 4 0 0 0 4-4C21 6.500 17 3 12 3z"/><circle cx="7.500" cy="11" r="1"/><circle cx="10" cy="7.500" r="1"/><circle cx="15" cy="7.500" r="1"/>',
+    align: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>',
+    header: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+    filecode: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M10 13l-2 2 2 2M14 13l2 2-2 2"/>',
+    poll: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+    clip: '<path d="m21 11-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+    unread: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/>',
+    send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+    bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>',
+    italic: '<path d="M19 4h-9M14 20H5M15 4 9 20"/>',
+    quote: '<path d="M3 21c3 0 7-1 7-8V5H4v6h4M14 21c3 0 7-1 7-8V5h-6v6h4"/>',
+    code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>'
+  };
+  const ico = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
+
+  /* ---------------- רשת ---------------- */
+  const cache = new Map();
+  async function api(path, opt = {}) {
+    const hit = cache.get(path);
+    if (!opt.fresh && hit && Date.now() - hit.t < 30000) return hit.d;
+    const r = await fetch(API + path, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    const d = await r.json();
+    cache.set(path, { t: Date.now(), d });
+    return d;
+  }
+  async function write(method, path, body) {
+    const r = await fetch(API3 + path, {
+      method, credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': S.csrf, Accept: 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    let j = null; try { j = await r.json(); } catch (e) { /* ללא גוף */ }
+    if (!r.ok) {
+      const m = (j && j.status && j.status.message) || ('שגיאה ' + r.status);
+      const e = new Error(m); e.status = r.status; throw e;
+    }
+    cache.clear();
+    return j && j.response !== undefined ? j.response : j;
+  }
+  async function loadSession() {
+    try { S.cfg = await (await fetch(API + '/config', { credentials: 'same-origin' })).json(); S.csrf = S.cfg.csrf_token || ''; } catch (e) { /* נמשיך */ }
+    const c = await api('/categories', { fresh: true });
+    S.cats = c.categories || [];
+    S.me = c.loggedIn ? c.loggedInUser : null;
+    if (S.me) { api('/notifications', { fresh: true }).then(n => { S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); }).catch(() => {}); }
+  }
+
+  /* ---------------- רכיבים ---------------- */
+  function avatar(u, size = 40) {
+    u = u || {};
+    const name = dec(u.displayname || u.username || '?');
+    const st = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.44)}px`;
+    if (u.picture) return `<img class="av" style="${st}" src="${esc(u.picture)}" alt="" loading="lazy">`;
+    return `<span class="av av-t" style="${st};background:${esc(u['icon:bgColor'] || '#805610')}">${esc(u['icon:text'] || name.charAt(0) || '?')}</span>`;
+  }
+  const userHref = u => `#/user/${enc(u.userslug || '')}`;
+  const topicHref = (t, page) => `#/topic/${t.tid}/${enc(String(t.slug || '').split('/')[1] || '')}${page > 1 ? '?page=' + page : ''}`;
+  const catHref = c => `#/category/${c.cid}/${enc(String(c.slug || '').split('/')[1] || '')}`;
+
+  function catChip(c) {
+    if (!c) return '';
+    const bg = c.bgColor || '#fbdebc', fg = c.color || '#56442a';
+    return `<a class="chip chip-cat" href="${catHref(c)}" style="--cb:${esc(bg)};--cf:${esc(fg)}"><i></i>${T(c.name)}</a>`;
+  }
+  const tagChip = t => `<a class="chip chip-tag" href="#/tag/${enc(t.value)}">${T(t.value)}</a>`;
+  function groups(u) {
+    let g = [];
+    try { g = JSON.parse(u.groupTitle || '[]'); } catch (e) { g = u.groupTitle ? [u.groupTitle] : []; }
+    return (Array.isArray(g) ? g : []).filter(Boolean).map(x => `<span class="badge-g">${T(x)}</span>`).join('');
+  }
+
+  function topicRow(t) {
+    const u = t.user || {};
+    const flags = [
+      t.pinned ? `<span class="flag" title="נעוץ">${ico('pin')}</span>` : '',
+      t.locked ? `<span class="flag" title="נעול">${ico('lock')}</span>` : ''
+    ].join('');
+    const tags = (t.tags || []).slice(0, 4).map(tagChip).join('');
+    const last = t.teaser && t.teaser.user ? t.teaser : null;
+    return `<article class="trow ${S.me && t.unread ? 'is-unread' : ''}">
+      <a class="trow-av" href="${userHref(u)}" title="${T(u.displayname || u.username)}">${avatar(u, 44)}</a>
+      <div class="trow-main">
+        <h3 class="trow-title"><a href="${topicHref(t)}">${flags}${T(t.title)}</a></h3>
+        <div class="trow-meta">${catChip(t.category)}${tags}</div>
+        <div class="trow-sub">${T(u.displayname || u.username)} · ${ago(t.timestamp)}${last ? ` · תגובה אחרונה: ${T(last.user.displayname || last.user.username)}, ${ago(last.timestamp)}` : ''}</div>
+      </div>
+      <div class="trow-stats">
+        <span class="stat" title="תגובות">${ico('msg')}<b>${fmt(Math.max((t.postcount || 1) - 1, 0))}</b></span>
+        <span class="stat" title="צפיות">${ico('eye')}<b>${fmt(t.viewcount)}</b></span>
+        ${t.votes ? `<span class="stat" title="הצבעות">${ico('up')}<b>${fmt(t.votes)}</b></span>` : ''}
+      </div>
+    </article>`;
+  }
+  const topicList = ts => ts && ts.length ? `<div class="tlist">${ts.map(topicRow).join('')}</div>` : emptyState('אין כאן נושאים עדיין', 'כשיפורסמו נושאים הם יופיעו כאן.');
+  const emptyState = (a, b) => `<div class="card empty"><h3>${a}</h3><p>${b || ''}</p></div>`;
+
+  function pager(p, base) {
+    if (!p || !p.pageCount || p.pageCount < 2) return '';
+    const cur = p.currentPage, n = p.pageCount;
+    const href = pg => `${base}${base.includes('?') ? '&' : '?'}page=${pg}`;
+    const set = new Set([1, 2, cur - 1, cur, cur + 1, n - 1, n]);
+    const nums = [...set].filter(x => x >= 1 && x <= n).sort((a, b) => a - b);
+    let out = '', prev = 0;
+    for (const x of nums) {
+      if (prev && x - prev > 1) out += '<span class="pg-gap">…</span>';
+      out += `<a class="pg ${x === cur ? 'on' : ''}" href="${href(x)}">${x}</a>`;
+      prev = x;
+    }
+    return `<nav class="pager" aria-label="עימוד">
+      ${cur > 1 ? `<a class="pg pg-nav" href="${href(cur - 1)}">${ico('next')}הקודם</a>` : ''}
+      ${out}
+      ${cur < n ? `<a class="pg pg-nav" href="${href(cur + 1)}">הבא${ico('prev')}</a>` : ''}
+    </nav>`;
+  }
+
+  function pageHead(title, sub, extra = '') {
+    return `<header class="phead"><div><h1 class="vilna">${title}</h1><div class="gold-rule"><i></i></div>${sub ? `<p class="lead">${sub}</p>` : ''}</div>${extra}</header>`;
+  }
+  const skeleton = () => `<div class="sk">${'<div class="sk-row"></div>'.repeat(6)}</div>`;
+  function errorView(e) {
+    const m = e && e.status === 404 ? 'הדף שחיפשת לא נמצא.' : e && (e.status === 401 || e.status === 403) ? 'כדי לראות את התוכן הזה צריך להתחבר.' : 'לא הצלחנו לטעון את התוכן. בדוק את החיבור לאינטרנט ונסה שוב.';
+    return `<div class="card empty"><h3>משהו השתבש</h3><p>${m}</p><p>${e && (e.status === 401 || e.status === 403) && !S.me ? '<button class="btn btn-primary" data-act="login">התחברות</button>' : '<button class="btn btn-sec" data-act="reload">נסה שוב</button>'}</p></div>`;
+  }
+
+  /* ---------------- מעטפת ---------------- */
+  const NAV = [
+    ['#/', 'ראשי', 'home'], ['#/recent', 'אחרונים', 'clock'], ['#/unread', 'לא נקראו', 'unread'], ['#/popular', 'פופולרי', 'flame'],
+    ['#/unsolved', 'לא נפתר', 'help'], ['#/categories', 'קטגוריות', 'grid'], ['#/tags', 'תגיות', 'tag'], ['#/users', 'משתמשים', 'users']
+  ];
+  function renderShell() {
+    const cats = (S.cats || []).filter(c => !c.disabled);
+    document.body.innerHTML = `
+    <div class="app">
+      <aside class="side" id="side" aria-label="תפריט צד">
+        <div class="side-top">
+          <a class="brand" href="#/"><img src="${LOGO}" alt=""><span class="vilna">פורום אוצריא</span></a>
+          <div class="side-tools"><button class="iconbtn" id="themeBtn" title="מצב כהה / בהיר" aria-label="החלף מצב תצוגה"></button><button class="iconbtn" id="collapseBtn" data-act="collapse" title="צמצם / הרחב את הסרגל" aria-label="צמצם או הרחב את סרגל הצד">${ico('panel')}</button></div>
+        </div>
+        <form class="sbox" id="sbox" role="search"><button type="submit" aria-label="חפש" data-act="sexpand">${ico('search')}</button><input type="search" id="q" placeholder="חיפוש בפורום" aria-label="חיפוש"></form>
+        <nav class="snav" id="mainnav" aria-label="ניווט ראשי">${NAV.map(n => `<a href="${n[0]}" data-nav="${n[0]}" title="${n[1]}"${n[0] === '#/unread' && !S.me ? ' hidden' : ''}>${ico(n[2])}<span>${n[1]}</span>${n[0] === '#/unread' ? '<em class="ncount" id="unreadCount" hidden></em>' : ''}</a>`).join('')}</nav>
+        <div class="snav-h">קטגוריות</div>
+        <nav class="scats" id="scats" aria-label="קטגוריות">${cats.map(c => `<a href="${catHref(c)}" data-cid="${c.cid}" title="${esc(dec(c.name))}"><i style="background:${esc(c.bgColor || '#e9b96a')}"></i><span>${T(c.name)}</span></a>`).join('')}</nav>
+        <div class="side-foot">
+          <a class="donate" href="${BASE}/Donations" target="_blank" rel="noopener" title="תרום לאוצריא">${ico('heart')}<span>תרום לאוצריא</span></a>
+          <div id="userbox"></div>
+        </div>
+      </aside>
+      <div class="main">
+        <div class="mbar"><button class="iconbtn" data-act="menu" aria-label="תפריט">${ico('list')}</button><a class="brand" href="#/"><img src="${LOGO}" alt=""><span class="vilna">פורום אוצריא</span></a></div>
+        <main id="view" tabindex="-1"></main>
+        <footer class="foot"><div class="foot-in">
+          <span class="vilna foot-brand">פורום אוצריא</span>
+          <nav><a href="${MAIN_SITE}" target="_blank" rel="noopener">אתר אוצריא</a><a href="${MAIN_SITE}library/" target="_blank" rel="noopener">ספריית אוצריא</a><a href="${BASE}/terms" target="_blank" rel="noopener">חוקי הפורום</a><a href="${BASE}/contact" target="_blank" rel="noopener">צור קשר</a></nav>
+        </div></footer>
+      </div>
+      <div class="side-scrim" data-act="menu"></div>
+    </div>
+    <div id="layer"></div><div id="toasts" aria-live="polite"></div>`;
+    updateUserBox(); updateThemeBtn();
+    $('#sbox').addEventListener('submit', e => { e.preventDefault(); const q = $('#q').value.trim(); if (q) { location.hash = '#/search?q=' + enc(q); } });
+    $('#themeBtn').addEventListener('click', toggleTheme);
+  }
+  function updateUserBox() {
+    const b = $('#userbox'); if (!b) return;
+    updateUnreadNav(); refreshUnreadTopics();
+    if (!S.me) { b.innerHTML = `<div class="ubtns guest"><button class="btn btn-primary" data-act="login" title="התחברות">${ico('user')}<span class="lbl">התחברות</span></button><a class="btn btn-sec" title="הרשמה" href="${BASE}/register" target="_blank" rel="noopener">הרשמה</a></div>`; return; }
+    b.innerHTML = `<div class="ubtns">
+      <button class="uchip" data-act="umenu" aria-haspopup="true" title="${esc(dec(S.me.displayname || S.me.username))}">${avatar(S.me, 34)}<span>${T(S.me.displayname || S.me.username)}</span>${ico('down', 'sm')}</button>
+      <a class="iconbtn" id="chatBtn" href="#/chats" title="הודעות" aria-label="הודעות">${ico('chat')}<span class="dot" id="chatDot" hidden></span></a>
+      <button class="iconbtn" id="bell" data-act="notifs" title="התראות" aria-label="התראות">${ico('bell')}<span class="dot" id="bellDot" hidden></span></button>
+    </div>`;
+    updateBell(); updateChatDot(); refreshChatUnread();
+  }
+  function updateChatDot() { updateUnreadNav(); const d = $('#chatDot'); if (d) { d.hidden = !S.chatUnread; d.textContent = S.chatUnread > 9 ? '9+' : S.chatUnread; } }
+  function updateUnreadNav() {
+    $$('[data-nav="#/unread"]').forEach(a => { a.hidden = !S.me; });
+    const c = $('#unreadCount'); if (c) { c.hidden = !S.unreadTopics; c.textContent = S.unreadTopics > 99 ? '99+' : S.unreadTopics; }
+  }
+  async function refreshUnreadTopics() {
+    if (!S.me) { S.unreadTopics = 0; updateUnreadNav(); return; }
+    try { const n = await api('/unread/total', { fresh: true }); S.unreadTopics = typeof n === 'number' ? n : (+n || 0); } catch (e) { S.unreadTopics = 0; }
+    updateUnreadNav();
+  }
+  function updateBell() { const d = $('#bellDot'); if (d) { d.hidden = !S.unread; d.textContent = S.unread > 9 ? '9+' : S.unread; } }
+  function setActiveNav() {
+    const h = location.hash.split('?')[0] || '#/';
+    $$('#mainnav a').forEach(a => {
+      const t = a.getAttribute('data-nav');
+      const on = t === '#/' ? (h === '#/' || h === '#' || h === '') : (h === t || h.startsWith(t + '/') || (t === '#/categories' && h === '#/categories') || (t === '#/tags' && h.startsWith('#/tag/')) || (t === '#/users' && h.startsWith('#/user/')) || (t === '#/chats' && h.startsWith('#/chat/')) || (t === '#/unread' && false));
+      a.classList.toggle('on', on);
+    });
+    const m = h.match(/^#\/category\/(\d+)/);
+    $$('#scats a').forEach(a => a.classList.toggle('on', !!m && a.dataset.cid === m[1]));
+    const s = $('#side'); if (s) s.classList.remove('open');
+  }
+
+  /* ---------------- ערכת נושא ---------------- */
+  function applyTheme() {
+    let t = null; try { t = localStorage.getItem('otz-theme'); } catch (e) { /* ללא אחסון */ }
+    if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+  }
+  function applySide() { let v = null; try { v = localStorage.getItem('otz-side'); } catch (e) { /* */ } document.documentElement.dataset.side = v === 'mini' ? 'mini' : 'full'; }
+  function toggleSide() { const v = document.documentElement.dataset.side === 'mini' ? 'full' : 'mini'; document.documentElement.dataset.side = v; try { localStorage.setItem('otz-side', v); } catch (e) { /* */ } }
+  function toggleTheme() {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('otz-theme', t); } catch (e) { /* ללא אחסון */ }
+    updateThemeBtn();
+  }
+  function updateThemeBtn() { const b = $('#themeBtn'); if (b) b.innerHTML = ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'); }
+
+  /* ---------------- הודעות, חלונות ותפריטים ---------------- */
+  function toast(msg, kind = '') {
+    const el = document.createElement('div'); el.className = 'toast ' + kind; el.textContent = msg;
+    $('#toasts').appendChild(el); setTimeout(() => el.classList.add('out'), 3800); setTimeout(() => el.remove(), 4300);
+  }
+  function modal(html, cls = '') {
+    closeModal();
+    const l = $('#layer');
+    l.innerHTML = `<div class="scrim" data-act="close"></div><div class="dialog ${cls}" role="dialog" aria-modal="true"><button class="iconbtn dclose" data-act="close" aria-label="סגור">${ico('x')}</button>${html}</div>`;
+    const f = $('input,textarea,select', l); if (f) setTimeout(() => f.focus(), 30);
+  }
+  const closeModal = () => { const l = $('#layer'); if (l) l.innerHTML = ''; };
+  function popover(anchor, html) {
+    closePop();
+    const r = anchor.getBoundingClientRect();
+    const p = document.createElement('div'); p.className = 'pop'; p.id = 'pop'; p.innerHTML = html;
+    document.body.appendChild(p);
+    const w = p.offsetWidth, h = p.offsetHeight;
+    // נפתח מעל הכפתור אם אין מקום מתחתיו (למשל בתחתית סרגל הצד)
+    const top = r.bottom + 8 + h > innerHeight ? r.top - h - 8 : r.bottom + 8;
+    p.style.top = Math.max(8, top) + scrollY + 'px';
+    // מיושר לקצה הימני של הכפתור, בתוך גבולות המסך
+    p.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  }
+  const closePop = () => { const p = $('#pop'); if (p) p.remove(); };
+
+  function loginDialog(msg) {
+    modal(`<h2 class="vilna">התחברות</h2><p class="muted">${msg || 'התחבר כדי להגיב, להצביע ולפתוח נושאים חדשים.'}</p>
+      <form id="loginForm" class="form">
+        <label>שם משתמש או אימייל<input name="username" autocomplete="username" required></label>
+        <label>סיסמה<input name="password" type="password" autocomplete="current-password" required></label>
+        <label class="check"><input type="checkbox" name="remember" checked> זכור אותי</label>
+        <div class="err" id="loginErr" hidden></div>
+        <button class="btn btn-primary btn-block" type="submit">התחברות</button>
+        <div class="or"><span>או</span></div>
+        <a class="btn btn-google btn-block" id="googleBtn" href="${BASE}/auth/google">${GOOGLE_SVG}המשך עם Google</a>
+        <div class="fl"><a href="${BASE}/reset" target="_blank" rel="noopener">שכחתי סיסמה</a><a href="${BASE}/register" target="_blank" rel="noopener">אין לי חשבון, הרשמה</a></div>
+      </form>`, 'dlg-sm');
+    $('#loginForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, btn = $('button[type=submit]', f), err = $('#loginErr');
+      btn.disabled = true; err.hidden = true;
+      try {
+        const r = await fetch(BASE + '/login', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': S.csrf, Accept: 'application/json' },
+          body: JSON.stringify({ username: f.username.value.trim(), password: f.password.value, remember: f.remember.checked ? 'on' : '', _csrf: S.csrf, noscript: 'false' })
+        });
+        if (!r.ok) { let m = ''; try { m = await r.text(); } catch (x) { /* */ } throw new Error(/invalid|credentials|שגוי|login/i.test(m) || r.status === 403 ? 'שם המשתמש או הסיסמה שגויים.' : 'ההתחברות נכשלה. נסה שוב.'); }
+        cache.clear(); await loadSession(); updateUserBox(); closeModal(); toast('התחברת בהצלחה', 'ok'); route();
+      } catch (x) { err.textContent = x.message; err.hidden = false; btn.disabled = false; }
+    });
+  }
+  async function logout() {
+    try { await fetch(BASE + '/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': S.csrf, Accept: 'application/json' } }); } catch (e) { /* */ }
+    cache.clear(); S.unread = 0; await loadSession(); updateUserBox(); toast('התנתקת'); route();
+  }
+  function needLogin(msg) { if (S.me) return false; loginDialog(msg); return true; }
+
+  async function showNotifs(anchor) {
+    popover(anchor, '<div class="pop-h">התראות</div><div class="pop-b muted">טוען…</div>');
+    try {
+      const d = await api('/notifications', { fresh: true });
+      const list = d.notifications || [];
+      S.unread = list.filter(x => !x.read).length; updateBell();
+      const body = list.length ? list.slice(0, 12).map(n => `<a class="pop-i ${n.read ? '' : 'new'}" href="${esc(n.path && n.path.startsWith('/forum/') ? n.path.replace('/forum/', '/forum/') : (n.path || '#'))}" target="_blank" rel="noopener"><span>${strip(n.bodyShort)}</span><small>${n.datetimeISO ? ago(Date.parse(n.datetimeISO)) : ''}</small></a>`).join('') : '<div class="pop-b muted">אין התראות חדשות.</div>';
+      const p = $('#pop'); if (p) p.innerHTML = `<div class="pop-h">התראות</div>${body}`;
+    } catch (e) { const p = $('#pop'); if (p) p.innerHTML = '<div class="pop-h">התראות</div><div class="pop-b muted">לא ניתן לטעון התראות כרגע.</div>'; }
+  }
+
+  /* ---------------- נתב ---------------- */
+  let navToken = 0;
+  async function route() {
+    const token = ++navToken;
+    closePop(); clearInterval(chatTimer);
+    const raw = location.hash || '#/';
+    const [path, qs] = raw.slice(1).split('?');
+    const q = new URLSearchParams(qs || '');
+    const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+    setActiveNav();
+    const view = $('#view'); if (!view) return;
+    view.innerHTML = skeleton();
+    scrollTo(0, 0);
+    try {
+      const [a, b, c] = parts;
+      let html, title = 'פורום אוצריא';
+      if (!a) ({ html, title } = await vHome());
+      else if (a === 'recent' || a === 'unread' || a === 'popular' || a === 'unsolved') ({ html, title } = await vFeed(a, +q.get('page') || 1));
+      else if (a === 'categories') ({ html, title } = await vCategories());
+      else if (a === 'category') ({ html, title } = await vCategory(b, c, +q.get('page') || 1));
+      else if (a === 'topic') ({ html, title } = await vTopic(b, c, q.has('page') ? (+q.get('page') || 1) : 0));
+      else if (a === 'tags') ({ html, title } = await vTags());
+      else if (a === 'tag') ({ html, title } = await vTag(b, +q.get('page') || 1));
+      else if (a === 'users') ({ html, title } = await vUsers(+q.get('page') || 1));
+      else if (a === 'user') ({ html, title } = await vUser(b, q.get('tab') || 'posts'));
+      else if (a === 'search') ({ html, title } = await vSearch(q.get('q') || '', +q.get('page') || 1));
+      else if (a === 'chats') ({ html, title } = await vChats());
+      else if (a === 'chat') ({ html, title } = await vChat(b));
+      else if (a === 'new') ({ html, title } = await vNew(q.get('cid')));
+      else ({ html, title } = { html: errorView({ status: 404 }), title: 'לא נמצא' });
+      if (token !== navToken) return;
+      view.innerHTML = html;
+      document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
+      afterRender(a, b);
+    } catch (e) {
+      if (token !== navToken) return;
+      view.innerHTML = errorView(e);
+      document.title = 'פורום אוצריא';
+    }
+  }
+
+  /* ---------------- תצוגות ---------------- */
+  async function vHome() {
+    const [rec, users] = await Promise.all([api('/recent'), api('/users').catch(() => null)]);
+    const cats = S.cats.filter(c => !c.disabled);
+    const posts = cats.reduce((s, c) => s + (c.totalPostCount || 0), 0);
+    const html = `
+    <section class="hero"><div class="hero-in">
+      <div class="hero-text">
+        <h1 class="vilna">פורום אוצריא</h1>
+        <div class="gold-rule"><i></i></div>
+        <h2 class="hero-sub">הקהילה של תוכנת אוצריא</h2>
+        <p class="lead">שאלות, עזרה, הצעות לשיפור ועדכוני גרסאות, במקום אחד. כאן מתעדכנים, שואלים ועוזרים לאלפי לומדים.</p>
+        <div class="cta">
+          <a class="btn btn-primary btn-lg" href="#/new">${ico('plus')}נושא חדש</a>
+          <a class="btn btn-sec btn-lg" href="#/recent">${ico('clock')}הנושאים האחרונים</a>
+          ${S.me ? `<a class="btn btn-sec btn-lg" href="#/unread">${ico('unread')}לא נקראו${S.unreadTopics ? ` (${fmt(S.unreadTopics)})` : ''}</a>` : ''}
+        </div>
+      </div>
+      <div class="hero-art"><div class="glow"></div><img src="${LOGO}" alt="לוגו אוצריא"></div>
+    </div></section>
+    <div class="wrap">
+      <div class="stats card">
+        <div><b>${fmt(rec.topicCount || 0)}</b><span>נושאים</span></div>
+        <div><b>${fmt(posts)}</b><span>הודעות</span></div>
+        <div><b>${fmt(users ? users.userCount : 0)}</b><span>חברים</span></div>
+        <div><b>${cats.length}</b><span>קטגוריות</span></div>
+      </div>
+      <section class="sec"><div class="sec-h"><h2>קטגוריות</h2><a class="more" href="#/categories">לכל הקטגוריות</a></div>
+        <div class="cgrid">${cats.map(catCard).join('')}</div></section>
+      <section class="sec"><div class="sec-h"><h2>נושאים אחרונים</h2><a class="more" href="#/recent">לכל הנושאים</a></div>
+        ${topicList((rec.topics || []).slice(0, 10))}</section>
+    </div>`;
+    return { html, title: '' };
+  }
+  function catCard(c) {
+    const kids = (c.children || []).filter(k => !k.disabled);
+    const bg = c.bgColor || '#fbdebc', fg = c.color || '#56442a';
+    return `<a class="ccard card" href="${catHref(c)}">
+      <span class="ctile" style="background:${esc(bg)};color:${esc(fg)}">${esc(dec(c.name).charAt(0))}</span>
+      <span class="cbody"><b>${T(c.name)}</b><span class="cdesc">${esc(strip(c.descriptionParsed || c.description).slice(0, 110))}</span>
+        <span class="cmeta"><span>${fmt(c.totalTopicCount || c.topic_count || 0)} נושאים</span><span>${fmt(c.totalPostCount || c.post_count || 0)} הודעות</span></span>
+        ${kids.length ? `<span class="ckids">${kids.slice(0, 3).map(k => `<i>${T(k.name)}</i>`).join('')}</span>` : ''}</span>
+    </a>`;
+  }
+
+  const FEEDS = {
+    recent: ['נושאים אחרונים', 'הנושאים שעודכנו לאחרונה'],
+    unread: ['לא נקראו', 'נושאים עם תגובות חדשות שעוד לא קראת'],
+    popular: ['פופולרי', 'הנושאים שהכי מדברים עליהם'],
+    unsolved: ['לא נפתר', 'שאלות שעדיין מחכות לתשובה']
+  };
+  async function vFeed(kind, page) {
+    const d = await api(`/${kind}${page > 1 ? '?page=' + page : ''}`);
+    const [t, s] = FEEDS[kind];
+    return { html: `<div class="wrap">${pageHead(t, s, newBtn())}${tabsFeed(kind)}${topicList(d.topics)}${pager(d.pagination, '#/' + kind)}</div>`, title: t };
+  }
+  const tabsFeed = k => `<div class="tabs">${Object.keys(FEEDS).filter(x => x !== 'unread' || S.me).map(x => `<a class="${x === k ? 'on' : ''}" href="#/${x}">${FEEDS[x][0]}</a>`).join('')}</div>`;
+  const newBtn = cid => `<a class="btn btn-primary" href="#/new${cid ? '?cid=' + cid : ''}">${ico('plus')}נושא חדש</a>`;
+
+  async function vCategories() {
+    const cats = S.cats.filter(c => !c.disabled);
+    return { html: `<div class="wrap">${pageHead('קטגוריות', 'בחר נושא שמעניין אותך')}<div class="cgrid">${cats.map(catCard).join('')}</div></div>`, title: 'קטגוריות' };
+  }
+  async function vCategory(cid, slug, page) {
+    const d = await api(`/category/${cid}${slug ? '/' + enc(slug) : ''}${page > 1 ? '?page=' + page : ''}`);
+    const kids = (d.children || []).filter(k => !k.disabled);
+    const bg = d.bgColor || '#fbdebc', fg = d.color || '#56442a';
+    const html = `<div class="wrap">
+      <nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/categories">קטגוריות</a><span>/</span><b>${T(d.name)}</b></nav>
+      <header class="phead cat-head"><span class="ctile big" style="background:${esc(bg)};color:${esc(fg)}">${esc(dec(d.name).charAt(0))}</span>
+        <div><h1 class="vilna">${T(d.name)}</h1><div class="gold-rule"><i></i></div><p class="lead">${esc(strip(d.descriptionParsed || d.description))}</p></div>${newBtn(d.cid)}</header>
+      ${kids.length ? `<div class="chips-row">${kids.map(k => `<a class="chip chip-cat" href="${catHref(k)}" style="--cb:${esc(k.bgColor || '#fbdebc')};--cf:${esc(k.color || '#56442a')}"><i></i>${T(k.name)}</a>`).join('')}</div>` : ''}
+      ${topicList(d.topics)}${pager(d.pagination, catHref(d))}</div>`;
+    return { html, title: dec(d.name) };
+  }
+
+  function postCard(p, d) {
+    const u = p.user || {};
+    const mine = S.me && p.uid === S.me.uid;
+    return `<article class="post card ${p.index === 0 ? 'is-op' : ''}" id="p${p.pid}" data-pid="${p.pid}" data-idx="${p.index}">
+      <header class="post-h">
+        <a href="${userHref(u)}">${avatar(u, 48)}</a>
+        <div class="post-who"><a class="uname" href="${userHref(u)}">${T(u.displayname || u.username)}</a>${groups(u)}
+          <span class="muted">${u.postcount ? fmt(u.postcount) + ' הודעות' : ''}</span></div>
+        <div class="post-time" title="${gdate(p.timestamp)}"><a href="#/topic/${d.tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${d.pagination.currentPage}">${hdate(p.timestamp)} · ${ago(p.timestamp)}</a>${p.edited ? '<small>נערך</small>' : ''}</div>
+      </header>
+      <div class="prose" dir="auto">${p.content}</div>
+      ${p.polls && p.polls.length ? `<div class="pollnote">${ico('poll')}בפוסט הזה יש סקר. <a href="${BASE}/post/${p.pid}" data-ext target="_blank" rel="noopener">להצבעה ולתוצאות, פתח בפורום המלא</a></div>` : ''}
+      <footer class="post-f">
+        <button class="pact ${p.upvoted ? 'on' : ''}" data-act="vote" data-pid="${p.pid}" title="הצבע בעד">${ico('up')}<b>${fmt(p.votes)}</b></button>
+        <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}">${ico('reply')}<span>הגב</span></button>
+        ${mine ? '' : `<button class="pact" data-act="chat" data-uid="${p.uid}" title="שלח הודעה פרטית">${ico('chat')}<span>הודעה</span></button>`}
+        <button class="pact ${p.bookmarked ? 'on' : ''}" data-act="bookmark" data-pid="${p.pid}" title="שמור">${ico('bookmark')}</button>
+        <button class="pact" data-act="copylink" data-pid="${p.pid}" title="העתק קישור">${ico('link')}</button>
+        <a class="pact" data-ext href="${BASE}/post/${p.pid}" target="_blank" rel="noopener" title="פתח בפורום המלא (עריכה, דיווח ועוד)">${ico('ext')}</a>
+      </footer>
+    </article>`;
+  }
+  async function vTopic(tid, slug, page) {
+    const explicit = page > 0; page = page || 1;
+    const path = pg => `/topic/${tid}${slug ? '/' + enc(slug) : ''}${pg > 1 ? '?page=' + pg : ''}`;
+    let d = await api(path(page));
+    S._focusIdx = null; if (S._jump != null) { S._focusIdx = S._jump; S._jump = null; }
+    // כמו בפורום: נפתח בפוסט הראשון שלא נקרא, ואם הכול נקרא, בפוסט האחרון
+    if (!explicit && S._focusIdx == null && S.me && d.bookmark) {
+      const total = d.postcount || 0, per = S.cfg.postsPerPage || 20;
+      const idx = Math.max(0, Math.min(d.bookmark < total ? d.bookmark : total - 1, total - 1));
+      const pg = Math.floor(idx / per) + 1;
+      if (pg > 1) {
+        d = await api(path(pg));
+        try { history.replaceState(null, '', `#/topic/${tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${pg}`); } catch (e) { /* */ }
+      }
+      S._focusIdx = idx;
+    }
+    const base = `#/topic/${tid}/${enc(String(d.slug || '').split('/')[1] || '')}`;
+    const canReply = S.me && d.privileges && d.privileges['topics:reply'];
+    const html = `<div class="wrap narrow">
+      <nav class="crumbs"><a href="#/">ראשי</a><span>/</span>${d.category ? `<a href="${catHref(d.category)}">${T(d.category.name)}</a><span>/</span>` : ''}<b>נושא</b></nav>
+      <header class="thead card">
+        <h1 class="vilna">${d.locked ? ico('lock', 'inl') : ''}${T(d.title)}</h1>
+        <div class="trow-meta">${catChip(d.category)}${(d.tags || []).map(tagChip).join('')}</div>
+        <div class="tstats"><span>${ico('msg')}${fmt(d.postcount)} הודעות</span><span>${ico('eye')}${fmt(d.viewcount)} צפיות</span><span>${ico('users')}${fmt(d.postercount)} משתתפים</span>
+          <a class="more" data-ext href="${BASE}/topic/${tid}" target="_blank" rel="noopener">${ico('ext')}פתח בפורום המלא</a></div>
+        ${canReply ? `<div class="thead-act"><button class="btn btn-primary" type="button" data-act="opencomp">${ico('reply')}תגובה</button></div>` : ''}
+      </header>
+      ${canReply ? composer(d) : ''}
+      <div class="posts">${(d.posts || []).map(p => postCard(p, d)).join('')}</div>
+      ${pager(d.pagination, base)}
+      ${canReply ? quickReply(d) : replyGate(d)}
+    </div>`;
+    S._topic = d;
+    return { html, title: dec(d.title) };
+  }
+  const replyGate = d => d.locked ? `<div class="card gate">הנושא נעול, אי אפשר להגיב בו.</div>` :
+    `<div class="card gate"><p>${S.me ? 'אין לך הרשאה להגיב בנושא הזה.' : 'רוצה להצטרף לשיחה?'}</p>${S.me ? '' : '<button class="btn btn-primary" data-act="login">התחברות כדי להגיב</button>'}</div>`;
+  /* ---------------- עורך פוסטים מלא ---------------- */
+  // תחביר זהה לעורך של הפורום: ספויילר ||x||, בועת מידע °fa-info°(x), צבע %(#hex)[x], יישור |- -| |=  =|, כותרת טקסט #anchor(x)
+  const ED_FMT = {
+    bold: ['**', '**', 'טקסט מודגש'], italic: ['*', '*', 'טקסט נטוי'], strike: ['~~', '~~', 'קו חוצה'],
+    link: ['[', '](כתובת קישור)', 'טקסט קישור'], image: ['![כיתוב בבעיות טעינה](', ')', 'כתובת תמונה'],
+    quote: ['> ', '', 'ציטוט', 'line'], list: ['* ', '', 'פריט רשימה', 'line'],
+    h1: ['# ', '', 'כותרת', 'line'], h2: ['## ', '', 'כותרת', 'line'], h3: ['### ', '', 'כותרת', 'line'],
+    h4: ['#### ', '', 'כותרת', 'line'], h5: ['##### ', '', 'כותרת', 'line'], h6: ['###### ', '', 'כותרת', 'line'],
+    left: ['|-', '', 'יישור לשמאל'], center: ['|-', '-|', 'מרכוז'], right: ['', '-|', 'יישור לימין'], justify: ['|=', '=|', 'רגיל'],
+    textheader: ['#anchor(', ')', 'כותרת'], spoiler: ['||', '||', 'ספויילר'], bubble: ['°', '°(טקסט מידע)', 'fa-info']
+  };
+  function edTa(el) { const f = el.closest('form'); return f && f.querySelector('textarea'); }
+  function applyFmt(ta, kind) {
+    const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value, sel = v.slice(s, e);
+    let text, a = s, b = s;
+    if (kind === 'code') { text = '```\n' + (sel || 'קוד') + '\n```'; }
+    else if (kind === 'groupedcode') { text = '===group\n```java\n```\n```kotlin\n```\n==='; }
+    else {
+      const m = ED_FMT[kind]; if (!m) return;
+      const mid = sel || m[2];
+      text = m[0] + mid + m[1];
+      a = s + m[0].length; b = a + mid.length;
+      if (m[3] === 'line' && s > 0 && v[s - 1] !== '\n') { text = '\n' + text; a++; b++; }
+    }
+    ta.value = v.slice(0, s) + text + v.slice(e);
+    if (kind === 'code') { a = s + 4; b = a + (sel || 'קוד').length; }
+    if (kind === 'groupedcode') { a = b = s + text.length; }
+    ta.focus(); ta.setSelectionRange(a, b);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const edBtn = (k, ic, t) => `<button type="button" class="tbb" data-fmt="${k}" title="${t}" aria-label="${t}">${ico(ic)}</button>`;
+  const edAct = (a, ic, t) => `<button type="button" class="tbb" data-act="${a}" title="${t}" aria-label="${t}">${ico(ic)}</button>`;
+  const edDrop = (ic, t, items) => `<span class="edwrap"><button type="button" class="tbb" data-act="drop" title="${t}" aria-label="${t}" aria-haspopup="true">${ico(ic)}</button><div class="eddrop" hidden>${items.map(i => `<button type="button" data-fmt="${i[0]}">${i[1]}</button>`).join('')}</div></span>`;
+  function toolbar() {
+    return `<div class="edtop"><div class="edrow"><div class="tb edbar">
+      ${edBtn('bold', 'bold', 'מודגש (Ctrl+B)')}${edBtn('italic', 'italic', 'נטוי (Ctrl+I)')}${edBtn('strike', 'strike', 'קו חוצה')}
+      ${edDrop('heading', 'כותרת', [['h1', 'כותרת 1'], ['h2', 'כותרת 2'], ['h3', 'כותרת 3'], ['h4', 'כותרת 4'], ['h5', 'כותרת 5'], ['h6', 'כותרת 6']])}
+      ${edBtn('list', 'list', 'רשימה')}${edBtn('quote', 'quote', 'ציטוט')}${edBtn('code', 'code', 'קוד')}
+      <i class="tsep"></i>
+      ${edBtn('link', 'link', 'קישור')}${edBtn('image', 'image', 'קישור לתמונה')}${edAct('upimg', 'camera', 'העלאת תמונה')}${edAct('attach', 'clip', 'העלאת קובץ')}
+      <i class="tsep"></i>
+      ${edBtn('spoiler', 'spoiler', 'ספויילר')}${edBtn('bubble', 'info', 'בועת מידע')}${edAct('color', 'palette', 'צבע')}
+      ${edDrop('align', 'יישור', [['left', 'יישור לשמאל'], ['center', 'מרכוז'], ['right', 'יישור לימין'], ['justify', 'יישור לשני הצדדים']])}
+      ${edBtn('textheader', 'header', 'כותרת טקסט')}${edBtn('groupedcode', 'filecode', 'קוד מקובץ')}
+      <i class="tsep"></i>
+      ${edAct('emoji', 'smile', "אימוג'י")}${edAct('poll', 'poll', 'סקר')}
+      ${edAct('zen', 'expand', 'מסך מלא')}
+      <input type="file" class="edfile" data-kind="img" accept="image/*" multiple hidden><input type="file" class="edfile" multiple hidden><input type="color" class="edcolor" value="#c91313" hidden>
+    </div>
+    <div class="edextra"><button type="button" class="tbt on" data-act="preview">${ico('eye')}<span>הסתרת תצוגה מקדימה</span></button><button type="button" class="tbt" data-act="edhelp">${ico('help')}<span>עזרה</span></button></div></div>${emojiPanel()}</div>`;
+  }
+  S._spn = 0;
+  const previewBox = () => '<div class="prose edprev" dir="auto" data-ph="התצוגה המקדימה תופיע כאן"></div>';
+
+  // תצוגה מקדימה מקומית ומיידית (המרה משוערת של התחביר, ללא פנייה לשרת)
+  function mdPreview(src) {
+    const blocks = [];
+    let t = String(src || '').replace(/\r/g, '').replace(/```([a-z0-9+#-]*)\n([\s\S]*?)```/gi, (m, l, c) => { blocks.push('<pre><code>' + esc(c.replace(/\n$/, '')) + '</code></pre>'); return '\u0001' + (blocks.length - 1) + '\u0001'; });
+    t = esc(t);
+    const inl = s => s
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/~~([^~\n]+)~~/g, '<s>$1</s>')
+      .replace(/%\((#[0-9a-fA-F]{3,8})\)\[([^\]\n]*)\]/g, '<span style="color:$1">$2</span>')
+      .replace(/°([^°\n]*)°\(([^)\n]*)\)/g, (m, a, b) => '<span class="tip" title="' + b + '">' + (a === 'fa-info' ? '' : a) + '<i class="fa fa-info-circle"></i></span>')
+      .replace(/\|\|([^|\n]+)\|\|/g, (m, x) => { const id = 'pvspoiler' + (++S._spn); return '<button type="button" class="btn btn-primary extended-markdown-spoiler" data-bs-target="#' + id + '" aria-expanded="false">ספויילר <i class="fa fa-eye"></i></button><div class="collapse" id="' + id + '">' + x + '</div>'; });
+    const out = []; let list = null, para = [];
+    const flushP = () => { if (para.length) { out.push('<p>' + para.map(inl).join('<br>') + '</p>'); para = []; } };
+    const flushL = () => { if (list) { out.push('<' + list.t + '>' + list.i.map(x => '<li>' + inl(x) + '</li>').join('') + '</' + list.t + '>'); list = null; } };
+    t.split('\n').forEach(line => {
+      let m;
+      if ((m = line.match(/^\u0001(\d+)\u0001$/))) { flushP(); flushL(); out.push(blocks[+m[1]]); return; }
+      if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { flushP(); flushL(); out.push('<h' + m[1].length + '>' + inl(m[2]) + '</h' + m[1].length + '>'); return; }
+      if ((m = line.match(/^&gt;\s?(.*)$/))) { flushP(); flushL(); out.push('<blockquote>' + inl(m[1]) + '</blockquote>'); return; }
+      if ((m = line.match(/^\s*[*-]\s+(.*)$/))) { flushP(); if (!list || list.t !== 'ul') { flushL(); list = { t: 'ul', i: [] }; } list.i.push(m[1]); return; }
+      if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushP(); if (!list || list.t !== 'ol') { flushL(); list = { t: 'ol', i: [] }; } list.i.push(m[1]); return; }
+      if (/^\s*-{3,}\s*$/.test(line)) { flushP(); flushL(); out.push('<hr>'); return; }
+      if (!line.trim()) { flushP(); flushL(); return; }
+      flushL();
+      // יישור: |-טקסט (שמאל)  |-טקסט-| (מרכז)  טקסט-| (ימין)  |=טקסט=| (ישור)
+      if ((m = line.match(/^\|=(.*)=\|$/))) { flushP(); out.push('<p style="text-align:justify">' + inl(m[1]) + '</p>'); return; }
+      if ((m = line.match(/^\|-(.*)-\|$/))) { flushP(); out.push('<p style="text-align:center">' + inl(m[1]) + '</p>'); return; }
+      if ((m = line.match(/^\|-(.*)$/))) { flushP(); out.push('<p style="text-align:left">' + inl(m[1]) + '</p>'); return; }
+      if ((m = line.match(/^(.*)-\|$/))) { flushP(); out.push('<p style="text-align:right">' + inl(m[1]) + '</p>'); return; }
+      para.push(line);
+    });
+    flushP(); flushL();
+    return out.join('') || '<p class="muted">אין מה להציג עדיין.</p>';
+  }
+  function refreshPreview(form) {
+    const p = $('.edprev', form), ta = $('textarea', form);
+    if (p && ta && !p.closest('.nosplit')) p.innerHTML = mdPreview(ta.value);
+  }
+  function edHelp() {
+    const rows = [['מודגש', '**טקסט**'], ['נטוי', '*טקסט*'], ['קו חוצה', '~~טקסט~~'], ['כותרת', '## כותרת'], ['רשימה', '* פריט'], ['ציטוט', '> ציטוט'], ['קוד', '```  קוד  ```'], ['קישור', '[טקסט](כתובת)'], ['תמונה', '![כיתוב](כתובת)'], ['ספויילר', '||טקסט||'], ['בועת מידע', '°fa-info°(טקסט מידע)'], ['צבע', '%(#c91313)[טקסט]'], ['מרכוז', '|-טקסט-|'], ['יישור לשמאל', '|-טקסט'], ['יישור לימין', 'טקסט-|'], ['יישור לשני הצדדים', '|=טקסט=|'], ['כותרת טקסט', '#anchor(כותרת)']];
+    modal(`<h2 class="vilna">עזרה בעיצוב</h2><p class="muted">התחביר זהה לעורך של הפורום.</p><table class="edhelp"><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td dir="ltr"><code>${esc(r[1])}</code></td></tr>`).join('')}</tbody></table>`, 'dlg-sm');
+  }
+  // סקרים (תוסף הסקרים של הפורום): נשלחים בשדה polls יחד עם הפוסט
+  function pollDialog(form) {
+    const cur = (form._polls && form._polls[0]) || null;
+    const opts = cur ? cur.options.map(o => o.title) : ['', ''];
+    const row = v => `<div class="porow"><input name="opt" value="${esc(v)}" placeholder="אפשרות בחירה"><button type="button" class="iconbtn" data-act="poll-del" title="הסר אפשרות">${ico('x')}</button></div>`;
+    modal(`<h2 class="vilna">סקר</h2>
+      <form class="form" id="pollForm">
+        <label>שם הסקר<input name="title" required value="${esc(cur ? cur.title : '')}" placeholder="הקלד נושא סקר"></label>
+        <div class="pogrp"><b>אפשרויות בחירה</b><div id="poOpts">${opts.map(row).join('')}</div><button type="button" class="btn btn-sec" data-act="poll-add">${ico('plus')}הוסף אפשרות</button></div>
+        <label>כמה פעמים כל משתמש יכול להצביע?<input name="max" type="number" min="1" value="${cur ? cur.maximumVotesPerUser : 1}"></label>
+        <label class="check"><input type="checkbox" name="noupd" ${cur && cur.disallowVoteUpdate ? 'checked' : ''}> אל תאפשר למשתמשים לשנות את ההצבעה שלהם</label>
+        <label class="check"><input type="checkbox" name="anon" ${cur && cur.allowAnonVoting ? 'checked' : ''}> הצבעה אנונימית</label>
+        <label>סיום אוטומטי של הסקר (לא חובה)<input name="end" type="datetime-local"></label>
+        <div class="err" id="poErr" hidden></div>
+        <div class="row">${cur ? '<button type="button" class="btn btn-sec" data-act="poll-remove">הסר את הסקר</button>' : ''}<button class="btn btn-primary" type="submit">אישור</button></div>
+      </form>`, 'dlg-sm');
+    const pf = $('#pollForm');
+    S._pollForm = form;
+    pf._row = row;
+    pf.addEventListener('submit', e => {
+      e.preventDefault();
+      const options = $$('input[name=opt]', pf).map(i => i.value.trim()).filter(Boolean);
+      if (options.length < 2) { const er = $('#poErr'); er.textContent = 'צריך לפחות שתי אפשרויות בחירה.'; er.hidden = false; return; }
+      const id = cur ? cur.pollId : Date.now();
+      form._polls = [{ pollId: id, title: pf.title.value.trim(), options: options.map((t, i) => ({ id: Date.now() + i, title: t })), maximumVotesPerUser: Math.max(1, +pf.max.value || 1), disallowVoteUpdate: pf.noupd.checked ? 1 : 0, allowAnonVoting: pf.anon.checked ? 1 : 0, end: pf.end.value ? new Date(pf.end.value).getTime() : 0 }];
+      updatePollBtn(form); closeModal(); toast('הסקר יפורסם יחד עם הפוסט');
+    });
+  }
+  function updatePollBtn(form) {
+    const b = $('[data-act=poll]', form); if (!b) return;
+    const n = (form._polls || []).length; b.classList.toggle('on', n > 0); b.title = n ? 'סקר מצורף (לחץ לעריכה)' : 'סקר';
+  }
+  const pollsOf = f => (f._polls && f._polls.length) ? { polls: f._polls } : {};
+  function composer(d) {
+    return `<form class="card composer" id="replyForm" data-tid="${d.tid}" hidden>
+      <div class="comp-h"><b class="comp-t">תגובה ל"${T(d.title)}"<span id="replyTo" class="muted"></span></b><span class="comp-acts"><button class="btn btn-text" type="button" data-act="closecomp">${ico('down')}הסתרה</button><button class="btn btn-text" type="button" data-act="cancelcomp">${ico('trash')}ביטול</button><button class="btn btn-primary" type="submit">${ico('check')}שליחה</button></span></div>
+      ${toolbar()}
+      <div class="edsplit">
+      <textarea id="replyText" class="edta" rows="6" placeholder="כתוב כאן את תגובתך…" required></textarea>${previewBox()}</div>
+    </form>`;
+  }
+
+  function quickReply(d) {
+    return `<form class="card quick" id="quickForm" data-tid="${d.tid}">
+      ${avatar(S.me, 36)}
+      <textarea id="quickText" rows="1" placeholder="תגובה מהירה…" required></textarea>
+      <button class="sendbtn" type="submit" title="שלח" aria-label="שלח">${ico('send')}</button>
+    </form>`;
+  }
+  function openComposer(text) {
+    const f = $('#replyForm'); if (!f) return null;
+    f.hidden = false; const ta = $('#replyText'); if (text) ta.value = text; refreshPreview(f);
+    const b = $('[data-act=opencomp]'); if (b) b.hidden = true;
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => ta.focus(), 250);
+    return f;
+  }
+  async function vTags() {
+    const d = await api('/tags');
+    const tags = d.tags || [];
+    const max = Math.max(1, ...tags.map(t => t.score));
+    return { html: `<div class="wrap">${pageHead('תגיות', 'מצא נושאים לפי תחום עניין')}<div class="tagcloud">${tags.map(t => `<a class="tagbig" href="#/tag/${enc(t.value)}" style="--w:${(0.4 + 0.6 * t.score / max).toFixed(2)}">${ico('tag')}<span>${T(t.value)}</span><b>${fmt(t.score)}</b></a>`).join('')}</div></div>`, title: 'תגיות' };
+  }
+  async function vTag(tag, page) {
+    const d = await api(`/tags/${enc(tag)}${page > 1 ? '?page=' + page : ''}`);
+    return { html: `<div class="wrap"><nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/tags">תגיות</a><span>/</span><b>${T(tag)}</b></nav>${pageHead('#' + T(tag), `${fmt(d.topic_count || (d.topics || []).length)} נושאים`)}${topicList(d.topics)}${pager(d.pagination, '#/tag/' + enc(tag))}</div>`, title: '#' + dec(tag) };
+  }
+  async function vUsers(page) {
+    const d = await api(`/users${page > 1 ? '?page=' + page : ''}`);
+    return { html: `<div class="wrap">${pageHead('חברי הקהילה', `${fmt(d.userCount)} חברים`)}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users')}</div>`, title: 'משתמשים' };
+  }
+  async function vUser(slug, tab) {
+    const d = await api(`/user/${enc(slug)}`);
+    let list = '';
+    try {
+      if (tab === 'topics') { const t = await api(`/user/${enc(slug)}/topics`); list = topicList(t.topics); }
+      else {
+        const p = await api(`/user/${enc(slug)}/posts`);
+        list = (p.posts || []).length ? `<div class="tlist">${p.posts.map(x => `<article class="trow"><div class="trow-main"><h3 class="trow-title"><a href="${x.topic ? topicHref(x.topic) : '#'}">${T(x.topic ? x.topic.title : '')}</a></h3><div class="prose small" dir="auto">${x.content}</div><div class="trow-sub">${ago(x.timestamp)}</div></div></article>`).join('')}</div>` : emptyState('עדיין אין הודעות', '');
+      }
+    } catch (e) { list = errorView(e); }
+    const html = `<div class="wrap narrow">
+      <section class="card prof">
+        ${d['cover:url'] ? `<div class="cover" style="background-image:url('${esc(d['cover:url'])}')"></div>` : '<div class="cover plain"></div>'}
+        <div class="prof-in">${avatar(d, 96)}<div><h1 class="vilna">${T(d.displayname || d.username)}</h1><div class="prof-g">${groups(d)}</div>
+          ${d.aboutme ? `<p class="lead">${esc(strip(d.aboutmeParsed || d.aboutme))}</p>` : ''}</div></div>
+        ${S.me && d.uid === S.me.uid ? '' : `<div class="prof-act"><button class="btn btn-primary" data-act="chat" data-uid="${d.uid}">${ico('chat')}שלח הודעה</button></div>`}
+        <div class="stats in-card"><div><b>${fmt(d.postcount)}</b><span>הודעות</span></div><div><b>${fmt(d.topiccount)}</b><span>נושאים</span></div><div><b>${fmt(d.reputation)}</b><span>מוניטין</span></div><div><b>${hdate(d.joindate)}</b><span>הצטרף</span></div></div>
+      </section>
+      <div class="tabs"><a class="${tab !== 'topics' ? 'on' : ''}" href="#/user/${enc(slug)}">הודעות אחרונות</a><a class="${tab === 'topics' ? 'on' : ''}" href="#/user/${enc(slug)}?tab=topics">נושאים</a></div>
+      ${list}</div>`;
+    return { html, title: dec(d.displayname || d.username) };
+  }
+  async function vSearch(q, page) {
+    const head = pageHead('חיפוש', q ? `תוצאות עבור "${esc(q)}"` : 'מה תרצה לחפש?');
+    const google = q ? `<a class="btn btn-sec" target="_blank" rel="noopener" href="https://www.google.com/search?q=${enc('site:otzaria.org/forum ' + q)}">${ico('ext')}חפש בגוגל בתוך הפורום</a>` : '';
+    if (!q) return { html: `<div class="wrap narrow">${head}</div>`, title: 'חיפוש' };
+    if (!S.me) return { html: `<div class="wrap narrow">${head}<div class="card gate"><p>החיפוש הפנימי זמין למשתמשים רשומים.</p><div class="row">${'<button class="btn btn-primary" data-act="login">התחברות</button>'}${google}</div></div></div>`, title: 'חיפוש' };
+    try {
+      const d = await api(`/search?term=${enc(q)}&in=titlesposts&showAs=posts${page > 1 ? '&page=' + page : ''}`);
+      const posts = d.posts || [];
+      const html = posts.length ? `<div class="tlist">${posts.map(p => `<article class="trow"><a class="trow-av" href="${userHref(p.user || {})}">${avatar(p.user, 44)}</a><div class="trow-main"><h3 class="trow-title"><a href="${p.topic ? topicHref(p.topic) : '#'}">${T(p.topic && p.topic.title)}</a></h3><div class="prose small" dir="auto">${p.content}</div><div class="trow-sub">${T(p.user && (p.user.displayname || p.user.username))} · ${ago(p.timestamp)}</div></div></article>`).join('')}</div>` : emptyState('לא נמצאו תוצאות', 'נסה מילות חיפוש אחרות.');
+      return { html: `<div class="wrap">${head}${html}${pager(d.pagination, '#/search?q=' + enc(q))}</div>`, title: 'חיפוש: ' + q };
+    } catch (e) { return { html: `<div class="wrap narrow">${head}${errorView(e)}</div>`, title: 'חיפוש' }; }
+  }
+  async function vNew(cid) {
+    if (!S.me) return { html: `<div class="wrap narrow">${pageHead('נושא חדש', '')}<div class="card gate"><p>כדי לפתוח נושא חדש צריך להתחבר.</p><button class="btn btn-primary" data-act="login">התחברות</button></div></div>`, title: 'נושא חדש' };
+    const flat = [];
+    (function walk(list, pre) { list.forEach(c => { if (!c.disabled && !c.isSection) flat.push([c.cid, pre + dec(c.name)]); walk(c.children || [], pre + '— '); }); })(S.cats, '');
+    const html = `<div class="wrap narrow">${pageHead('נושא חדש', 'שתף שאלה, הצעה או עדכון עם הקהילה')}
+      <form class="card composer form" id="newForm">
+        <label>קטגוריה<select name="cid" required><option value="">בחר קטגוריה…</option>${flat.map(c => `<option value="${c[0]}" ${String(c[0]) === String(cid) ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select></label>
+        <label>כותרת<input name="title" maxlength="120" required placeholder="במה מדובר?"></label>
+        <label>תגיות <small class="muted">(מופרדות בפסיק, לא חובה)</small><input name="tags" placeholder="למשל: הורדה, באג"></label>
+        ${toolbar()}
+        <div class="edsplit">
+        <textarea id="newText" class="edta" name="content" rows="12" placeholder="כתוב כאן את תוכן הנושא…" required></textarea>${previewBox()}</div>
+        <div class="err" id="newErr" hidden></div>
+        <div class="comp-f"><button class="btn btn-primary" type="submit">${ico('send')}פרסם נושא</button></div>
+      </form></div>`;
+    return { html, title: 'נושא חדש' };
+  }
+
+  /* ---------------- אחרי רינדור ---------------- */
+  function afterRender(a) {
+    if (a === 'topic' && S._focusIdx != null) {
+      const el = $(`.post[data-idx="${S._focusIdx}"]`); S._focusIdx = null;
+      if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
+    }
+    if (a === 'topic') setTimeout(trackRead, 800);
+    if (a === 'chat') {
+      renderMsgs(false);
+      const m = $('#msgs');
+      // גלילה לראש השיחה טוענת אוטומטית הודעות ישנות יותר
+      m.addEventListener('scroll', () => { if (m.scrollTop < 120) loadOlder(); }, { passive: true });
+      const t = $('#chatText'); if (t && innerWidth > 820) t.focus();
+    }
+    if (a === 'chat' || a === 'chats') { const lb = $('#clistB .crow.on'); if (lb) lb.scrollIntoView({ block: 'nearest' }); }
+    $$('button.extended-markdown-spoiler').forEach(b => { const n = Array.from(b.childNodes).find(x => x.nodeType === 3 && /Spoiler/i.test(x.textContent)); if (n) n.textContent = ' ספויילר '; });
+    $$('.prose a[href]').forEach(l => {
+      const h = l.getAttribute('href') || '';
+      if (/^https?:\/\//i.test(h) && !h.includes(location.host) && !internalLink(h)) { l.target = '_blank'; l.rel = 'noopener noreferrer'; }
+    });
+    if (a === 'topic' && location.hash.includes('#p')) { /* אין עוגנים בתוך hash */ }
+    $$('[data-act=preview]').forEach(b => b.classList.add('on'));
+    ['#replyForm', '#quickForm'].forEach(q => { const f = $(q); if (f) f.addEventListener('submit', submitReply); });
+    const n = $('#newForm'); if (n) n.addEventListener('submit', submitNew);
+  }
+  function wrapSel(ta, kind) {
+    const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value, sel = v.slice(s, e);
+    const map = { bold: ['**', '**', 'טקסט מודגש'], italic: ['*', '*', 'טקסט נטוי'], code: ['`', '`', 'קוד'], link: ['[', '](https://)', 'טקסט הקישור'], quote: ['> ', '', 'ציטוט'], list: ['- ', '', 'פריט'] };
+    const [a, b, ph] = map[kind]; const mid = sel || ph;
+    ta.value = v.slice(0, s) + a + mid + b + v.slice(e);
+    ta.focus(); ta.setSelectionRange(s + a.length, s + a.length + mid.length);
+  }
+  async function submitReply(e) {
+    e.preventDefault();
+    const f = e.target, ta = $('textarea', f), btn = $('button[type=submit]', f);
+    const content = ta.value.trim(); if (!content) return;
+    btn.disabled = true;
+    try {
+      const body = { content, ...pollsOf(f) }; if (f.dataset.toPid) body.toPid = +f.dataset.toPid;
+      await write('POST', `/topics/${f.dataset.tid}`, body);
+      toast('התגובה פורסמה', 'ok');
+      const d = S._topic, per = S.cfg.postsPerPage || 20, last = Math.max(1, Math.ceil(((d.postcount || 0) + 1) / per));
+      const target = `#/topic/${d.tid}/${enc(String(d.slug || '').split('/')[1] || '')}?page=${last}`;
+      if (location.hash === target) route(); else location.hash = target;
+    } catch (x) { toast(x.message || 'לא הצלחנו לפרסם את התגובה', 'err'); btn.disabled = false; }
+  }
+  async function submitNew(e) {
+    e.preventDefault();
+    const f = e.target, btn = $('button[type=submit]', f), err = $('#newErr');
+    btn.disabled = true; err.hidden = true;
+    try {
+      const tags = f.tags.value.split(/[,،]/).map(x => x.trim()).filter(Boolean);
+      const r = await write('POST', '/topics', { cid: +f.cid.value, title: f.title.value.trim(), content: f.content.value, tags, ...pollsOf(f) });
+      const t = r && (r.topicData || r);
+      toast('הנושא פורסם', 'ok');
+      location.hash = t && t.tid ? `#/topic/${t.tid}/${enc(String(t.slug || '').split('/')[1] || '')}` : '#/recent';
+    } catch (x) { err.textContent = x.message || 'לא הצלחנו לפרסם את הנושא.'; err.hidden = false; btn.disabled = false; }
+  }
+  async function doVote(btn) {
+    if (needLogin('התחבר כדי להצביע.')) return;
+    const pid = btn.dataset.pid, on = btn.classList.contains('on');
+    try {
+      await write(on ? 'DELETE' : 'PUT', `/posts/${pid}/vote`, on ? undefined : { delta: 1 });
+      btn.classList.toggle('on', !on);
+      const b = $('b', btn); b.textContent = String(Math.max(0, (parseInt(b.textContent, 10) || 0) + (on ? -1 : 1)));
+    } catch (x) { toast(x.message || 'ההצבעה נכשלה', 'err'); }
+  }
+  async function doBookmark(btn) {
+    if (needLogin('התחבר כדי לשמור פוסטים.')) return;
+    const on = btn.classList.contains('on');
+    try { await write(on ? 'DELETE' : 'PUT', `/posts/${btn.dataset.pid}/bookmark`); btn.classList.toggle('on', !on); toast(on ? 'הוסר מהשמורים' : 'נשמר'); }
+    catch (x) { toast(x.message || 'הפעולה נכשלה', 'err'); }
+  }
+
+
+  /* ---------------- הודעות פרטיות (צ'אט) ---------------- */
+  let chatTimer = 0;
+  // NodeBB משנה מסלולים בין גרסאות, לכן מנסים כמה כתובות
+  async function chatApi(paths, opt) {
+    let last;
+    for (const p of paths) { try { return await api(p, opt); } catch (e) { last = e; if (e.status === 401 || e.status === 403) throw e; } }
+    throw last;
+  }
+  const GOOGLE_SVG = '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+  // ה-API של NodeBB v3 עוטף את התשובה ב-{response}; את השיחות טוענים עמוד אחרי עמוד
+  const unwrap = d => (d && d.response !== undefined ? d.response : d) || {};
+  async function roomsApi() {
+    const per = 50, all = new Map();
+    for (let page = 1; page <= 40; page++) {
+      const d = unwrap(await api('/v3/chats?perPage=' + per + '&page=' + page, { fresh: true }));
+      const rooms = d.rooms || [];
+      const before = all.size;
+      rooms.forEach(r => all.set(r.roomId, r));
+      if (rooms.length < per || all.size === before) break;
+    }
+    return { rooms: Array.from(all.values()) };
+  }
+  const roomApi = async id => unwrap(await api('/v3/chats/' + id, { fresh: true }));
+  async function refreshChatUnread() {
+    if (!S.me) return;
+    try { const d = await roomsApi(); S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot(); } catch (e) { /* ללא צ'אט */ }
+  }
+  const roomTitle = r => {
+    if (r.roomName) return T(r.roomName);
+    const others = (r.users || []).filter(u => !S.me || u.uid !== S.me.uid);
+    return T((others.length ? others : (r.users || [])).map(u => u.displayname || u.username).join(', ')) || 'שיחה';
+  };
+  const roomAvatar = r => { const o = (r.users || []).find(u => !S.me || u.uid !== S.me.uid) || (r.users || [])[0]; return avatar(o, 46); };
+  const EMOJI = {
+    'פרצופים': '😀 😃 😄 😁 😆 😅 😂 🤣 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤔 🤨 😐 😑 😶 🙄 😏 😌 😔 😪 😴 😷 🤒 🤕 🥳 😎 🤓 😕 😟 🙁 😮 😲 😳 🥺 😢 😭 😤 😠 😡 🤯 😱 😰 🤗 🫡',
+    'ידיים ולבבות': '👍 👎 👌 ✌️ 🤞 🤝 🙏 👏 🙌 👋 💪 ☝️ 👆 👇 👉 👈 ✍️ ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💖 ✨ ⭐ 🌟 🔥 💯 ✅ ❌ ❓ ❗ ⚠️',
+    'שונות': '📚 📖 📜 📝 📎 📌 📁 💡 🔍 🔔 🕯️ 🕎 ✡️ 🍎 🍯 🍷 🍞 ☕ 🎉 🎁 🎶 🌹 🌳 ☀️ 🌙 ⏰ 📞 💻 📱 🚀 🏠 ➕ ➖ ➡️ ⬅️'
+  };
+  const needChat = () => ({ html: `<div class="wrap narrow">${pageHead('הודעות', '')}<div class="card gate"><p>כדי לשלוח ולקבל הודעות פרטיות צריך להתחבר.</p><button class="btn btn-primary" data-act="login">התחברות</button></div></div>`, title: 'הודעות' });
+  const roomRows = (rooms, activeId) => rooms.map(r => {
+    const t = r.teaser, on = String(r.roomId) === String(activeId);
+    const un = r.unread ? '<span class="dot ldot">' + (typeof r.unread === 'number' ? (r.unread > 9 ? '9+' : r.unread) : '') + '</span>' : '';
+    return `<a class="crow ${on ? 'on' : ''} ${r.unread ? 'is-unread' : ''}" href="#/chat/${r.roomId}" data-q="${esc(dec(strip(roomTitle(r))).toLowerCase())}">${roomAvatar(r)}
+      <div class="crow-m"><b>${roomTitle(r)}</b><span>${t ? strip(t.content || '').slice(0, 70) : 'אין הודעות עדיין'}</span></div>
+      <div class="crow-s">${t ? `<small>${ago(t.timestamp)}</small>` : ''}${un}</div></a>`;
+  }).join('');
+  function chatShell(rooms, activeId, pane) {
+    S._rooms = rooms; S._activeRoom = activeId || null;
+    return `<div class="chatapp ${activeId ? 'has-chat' : ''}">
+      <aside class="clist" aria-label="רשימת שיחות">
+        <div class="clist-h"><h2 class="vilna">הודעות</h2><span class="muted">${fmt(rooms.length)} שיחות</span></div>
+        <form class="clist-s" onsubmit="return false"><span>${ico('search')}</span><input type="search" id="csearch" placeholder="חפש שיחה" aria-label="חפש שיחה"></form>
+        <div class="clist-b" id="clistB">${roomRows(rooms, activeId) || '<p class="muted center pad">אין שיחות עדיין. כדי להתחיל שיחה, היכנס לפרופיל של משתמש ולחץ על "שלח הודעה".</p>'}</div>
+      </aside>
+      <section class="cpane">${pane}</section></div>`;
+  }
+  async function vChats() {
+    if (!S.me) return needChat();
+    const d = await roomsApi();
+    S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot();
+    S._chat = null;
+    clearInterval(chatTimer); chatTimer = setInterval(() => pollChat(null), 15000);
+    const pane = `<div class="cempty">${ico('chat')}<h3 class="vilna">הודעות פרטיות</h3><p class="muted">בחר שיחה מהרשימה כדי לקרוא ולכתוב.</p></div>`;
+    return { html: chatShell(d.rooms || [], null, pane), title: 'הודעות' };
+  }
+  const msgHtml = m => {
+    const mine = S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
+    const u = m.fromUser || m.user || {};
+    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.timestamp ? ago(m.timestamp) : ''}</small></div></div>`;
+  };
+  const emojiPanel = () => `<div class="emoji-pan" id="emojiPan" hidden>${Object.keys(EMOJI).map(k => `<div class="eh">${k}</div><div class="eg">${EMOJI[k].split(' ').map(x => `<button type="button" data-emo="${x}">${x}</button>`).join('')}</div>`).join('')}</div>`;
+  async function vChat(id) {
+    if (!S.me) return needChat();
+    const [d, rl] = await Promise.all([roomApi(id), roomsApi().catch(() => ({ rooms: [] }))]);
+    const msgs = d.messages || [];
+    const name = roomTitle(d);
+    const sub = d.groupChat || (d.users || []).length > 2 ? `${fmt(d.userCount || (d.users || []).length)} משתתפים` : '';
+    const canReply = d.canReply !== false;
+    const pane = `<div class="chatbox" data-room="${esc(id)}">
+        <header class="chat-h"><a class="iconbtn backbtn" href="#/chats" aria-label="חזרה לשיחות">${ico('next')}</a>${roomAvatar(d)}<div><h2 class="vilna">${name}</h2>${sub ? `<small class="muted">${sub}</small>` : ''}</div></header>
+        <div class="msgs" id="msgs"></div>
+        ${canReply ? `<form class="chat-f" id="chatForm" data-room="${esc(id)}">
+          <div class="ctools">
+            <button type="button" class="tbb" data-fmt="bold" title="מודגש" aria-label="מודגש">${ico('bold')}</button>
+            <button type="button" class="tbb" data-fmt="italic" title="נטוי" aria-label="נטוי">${ico('italic')}</button>
+            <button type="button" class="tbb" data-fmt="quote" title="ציטוט" aria-label="ציטוט">${ico('quote')}</button>
+            <button type="button" class="tbb" data-fmt="code" title="קוד" aria-label="קוד">${ico('code')}</button>
+            <button type="button" class="tbb" data-fmt="link" title="קישור" aria-label="קישור">${ico('link')}</button>
+            <i class="tsep"></i>
+            <button type="button" class="tbb" data-act="emoji" title="אימוג'י" aria-label="אימוג'י">${ico('smile')}</button>
+            <button type="button" class="tbb" data-act="attach" title="צרף קובץ או תמונה" aria-label="צרף קובץ או תמונה">${ico('clip')}</button>
+            <input type="file" id="chatFile" multiple hidden>          </div>
+          <div class="cin"><textarea id="chatText" rows="1" placeholder="כתוב הודעה…" aria-label="הודעה"></textarea><button class="btn btn-primary sendbtn" type="submit" title="שלח" aria-label="שלח">${ico('send')}</button></div>
+          ${emojiPanel()}
+        </form>` : '<div class="card gate">אין אפשרות להשיב בשיחה הזו.</div>'}
+      </div>`;
+    S._chat = { id, msgs: msgs.slice(), total: d.messageCount || msgs.length };
+    clearInterval(chatTimer);
+    chatTimer = setInterval(() => pollChat(id), 10000);
+    return { html: chatShell(rl.rooms || [], id, pane), title: 'שיחה עם ' + dec(strip(name)) };
+  }
+  function renderMsgs(keepScroll) {
+    const el = $('#msgs'), c = S._chat; if (!el || !c) return;
+    const prevH = el.scrollHeight, prevT = el.scrollTop;
+    const more = c.total > c.msgs.length ? '<div class="older muted">טוען הודעות קודמות…</div>' : '';
+    el.innerHTML = more + (c.msgs.map(msgHtml).join('') || '<p class="muted center">אין הודעות עדיין. כתוב משהו ראשון.</p>');
+    if (keepScroll) el.scrollTop = prevT + (el.scrollHeight - prevH); else el.scrollTop = el.scrollHeight;
+  }
+  function mergeMsgs(list) {
+    const c = S._chat, map = new Map(c.msgs.map(m => [m.messageId, m]));
+    list.forEach(m => map.set(m.messageId, m));
+    c.msgs = Array.from(map.values()).sort((a, b) => (a.timestamp - b.timestamp) || (a.messageId - b.messageId));
+  }
+  async function loadOlder() {
+    const c = S._chat; if (!c || c.loading || c.total <= c.msgs.length) return;
+    c.loading = true;
+    try {
+      const d = unwrap(await api('/v3/chats/' + c.id + '/messages?start=' + c.msgs.length, { fresh: true }));
+      const before = c.msgs.length; mergeMsgs(d.messages || []);
+      if (c.msgs.length === before) c.total = c.msgs.length;
+      renderMsgs(true);
+    } catch (x) { toast('לא ניתן לטעון הודעות קודמות', 'err'); }
+    c.loading = false;
+  }
+  function scrollMsgs() { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; }
+  async function pollChat(id) {
+    if (document.hidden || !(location.hash === '#/chats' || (id && location.hash.startsWith('#/chat/' + id)))) return;
+    try {
+      const rl = await roomsApi();
+      S.chatUnread = (rl.rooms || []).filter(r => r.unread && String(r.roomId) !== String(id)).length; updateChatDot();
+      const lb = $('#clistB');
+      if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; lb.innerHTML = roomRows(S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
+      if (!id) return;
+      const d = await roomApi(id); const c = S._chat; if (!c || c.id !== id || !$('#msgs')) return;
+      const n = c.msgs.length; mergeMsgs(d.messages || []);
+      if (c.msgs.length !== n) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
+    } catch (e) { /* ננסה שוב */ }
+  }
+  function filterRooms(q) {
+    q = (q || '').trim().toLowerCase();
+    $$('#clistB .crow').forEach(a => { a.hidden = !!q && !(a.dataset.q || '').includes(q); });
+  }
+  function insertText(ta, text) {
+    const s0 = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e0 = ta.selectionEnd == null ? s0 : ta.selectionEnd;
+    ta.value = ta.value.slice(0, s0) + text + ta.value.slice(e0);
+    ta.focus(); ta.setSelectionRange(s0 + text.length, s0 + text.length);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  async function uploadFiles(files, ta) {
+    if (S.cfg && S.cfg.allowFileUploads === false) { toast('העלאת קבצים לא מופעלת בפורום', 'err'); return; }
+    for (const f of Array.from(files)) {
+      const max = S.cfg && S.cfg.maximumFileSize; // בק"ב
+      if (max && f.size > max * 1024) { toast('הקובץ "' + f.name + '" גדול מדי (עד ' + fmt(max) + 'KB)', 'err'); continue; }
+      toast('מעלה: ' + f.name);
+      try {
+        const fd = new FormData(); fd.append('files[]', f, f.name);
+        const r = await fetch(BASE + '/api/post/upload', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': S.csrf, Accept: 'application/json' }, body: fd });
+        let j = null; try { j = await r.json(); } catch (x) { /* */ }
+        if (!r.ok) throw new Error((j && j.status && j.status.message) || (j && j.error) || 'ההעלאה נכשלה');
+        let list = j && j.response !== undefined ? j.response : j;
+        if (list && list.images) list = list.images;
+        const item = Array.isArray(list) ? list[0] : list;
+        if (!item || !item.url) throw new Error('ההעלאה נכשלה');
+        const isImg = /^image\//.test(f.type);
+        insertText(ta, (ta.value && !/\s$/.test(ta.value) ? ' ' : '') + (isImg ? '!' : '') + '[' + (item.name || f.name) + '](' + item.url + ')\n');
+      } catch (x) { toast(x.message || 'ההעלאה נכשלה', 'err'); }
+    }
+  }
+  function closeEmoji() { const p = $('#emojiPan'); if (p) p.hidden = true; }
+  async function sendChat(form) {
+    const ta = $('#chatText', form), text = ta.value.trim(), btn = $('button[type=submit]', form);
+    if (!text) return;
+    btn.disabled = true;
+    try {
+      await write('POST', '/chats/' + form.dataset.room, { message: text });
+      ta.value = ''; ta.style.height = 'auto';
+      const d = await roomApi(form.dataset.room); mergeMsgs(d.messages || []); S._chat.total = Math.max(S._chat.total, S._chat.msgs.length); renderMsgs(false);
+    } catch (x) { toast(x.message || 'שליחת ההודעה נכשלה', 'err'); }
+    btn.disabled = false; ta.focus();
+  }
+  async function startChat(uid, btn) {
+    if (needLogin('התחבר כדי לשלוח הודעה פרטית.')) return;
+    uid = +uid; if (btn) btn.disabled = true;
+    try {
+      let room = null;
+      try { const d = await roomsApi(); room = (d.rooms || []).find(r => (r.users || []).length === 2 && r.users.some(u => u.uid === uid)); } catch (e) { /* ניצור חדשה */ }
+      if (!room) { const r = await write('POST', '/chats', { uids: [uid] }); room = { roomId: r && (r.roomId || (r.room && r.room.roomId)) }; }
+      if (!room.roomId) throw new Error('לא ניתן לפתוח שיחה עם המשתמש הזה.');
+      location.hash = '#/chat/' + room.roomId;
+    } catch (x) { toast(x.message || 'לא ניתן לפתוח שיחה', 'err'); }
+    if (btn) btn.disabled = false;
+  }
+
+
+
+  /* ---------------- קישורים פנימיים של הפורום ---------------- */
+  const FEED_PATHS = { '': '#/', recent: '#/recent', unread: '#/unread', popular: '#/popular', unsolved: '#/unsolved', users: '#/users', categories: '#/categories', tags: '#/tags', chats: '#/chats' };
+  function topicRoute(path) {
+    const m = path.match(/^\/topic\/(\d+)(?:\/([^/?#]*))?(?:\/(\d+))?/); if (!m) return null;
+    const idx = m[3] ? +m[3] : 0, per = S.cfg.postsPerPage || 20;
+    return { hash: `#/topic/${m[1]}/${m[2] || ''}${idx > per ? '?page=' + Math.ceil(idx / per) : ''}`, jump: idx > 0 ? idx - 1 : null };
+  }
+  // מחזיר {hash, jump} או {async: fn} או null אם הקישור אינו פנימי
+  function internalLink(href) {
+    if (!href || href[0] === '#') return null;
+    let u; try { u = new URL(href, location.href); } catch (e) { return null; }
+    if (!/^otzaria\.org$|^127\.0\.0\.1$|^localhost$/.test(u.hostname) && u.host !== location.host) return null;
+    if (!u.pathname.startsWith(BASE + '/') && u.pathname !== BASE) return null;
+    if (u.pathname.startsWith(BASE + '/__app')) return null;
+    const p = decodeURIComponent(u.pathname.slice(BASE.length)).replace(/\/+$/, '');
+    const raw = u.pathname.slice(BASE.length).replace(/\/+$/, '');
+    let m;
+    if (/^\/topic\//.test(raw)) return topicRoute(raw);
+    if ((m = raw.match(/^\/post\/(\d+)/))) return { async: async () => { const path = await api(`/post/${m[1]}`, { fresh: true }); return topicRoute(String(path)); } };
+    if ((m = raw.match(/^\/uid\/(\d+)/))) return { async: async () => { const d = await api(`/user/uid/${m[1]}`); return { hash: '#/user/' + enc(d.userslug) }; } };
+    if ((m = raw.match(/^\/user\/([^/?#]+)/))) return { hash: '#/user/' + m[1] };
+    if ((m = raw.match(/^\/category\/(\d+)(?:\/([^/?#]*))?/))) return { hash: `#/category/${m[1]}/${m[2] || ''}` };
+    if ((m = raw.match(/^\/tags?\/([^/?#]+)/))) return { hash: '#/tag/' + m[1] };
+    if ((m = raw.match(/^\/chats\/(\d+)/))) return { hash: '#/chat/' + m[1] };
+    if ((m = raw.match(/^\/([a-z]+)$/)) && FEED_PATHS[m[1]]) return { hash: FEED_PATHS[m[1]] };
+    if (raw === '') return { hash: '#/' };
+    return null;
+  }
+  async function goInternal(l) {
+    try {
+      let r = l.async ? await l.async() : l;
+      if (!r) return false;
+      if (r.jump != null) S._jump = r.jump;
+      const same = location.hash === r.hash;
+      if (same) route(); else location.hash = r.hash;
+      return true;
+    } catch (e) { toast('לא הצלחנו לפתוח את הקישור', 'err'); return true; }
+  }
+
+  /* ---------------- socket.io מינימלי (polling) ---------------- */
+  const sio = (() => {
+    let sid = null, ready = null, seq = 0; const acks = new Map();
+    const url = () => BASE + '/socket.io/?_csrf=' + enc(S.csrf) + '&EIO=4&transport=polling' + (sid ? '&sid=' + sid : '') + '&t=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const send = body => fetch(url(), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body });
+    function onPacket(p) {
+      if (!p) return;
+      if (p === '2') { send('3').catch(() => {}); return; }
+      const m = p.match(/^43(\d+)([\s\S]*)$/);
+      if (m) {
+        const a = acks.get(+m[1]); if (!a) return; acks.delete(+m[1]); clearTimeout(a.t);
+        let args = []; try { args = JSON.parse(m[2]); } catch (e) { /* */ }
+        if (args[0]) a.rej(new Error(args[0].message || 'שגיאה')); else a.res(args[1]);
+      }
+    }
+    async function loop() {
+      while (sid) {
+        try { const r = await fetch(url(), { credentials: 'same-origin' }); if (!r.ok) throw new Error('poll'); (await r.text()).split('\x1e').forEach(onPacket); }
+        catch (e) { sid = null; ready = null; acks.forEach(a => a.rej(new Error('נותק'))); acks.clear(); }
+      }
+    }
+    function connect() {
+      if (ready) return ready;
+      ready = (async () => {
+        const r = await fetch(url(), { credentials: 'same-origin' }); const t = await r.text();
+        sid = JSON.parse(t.slice(t.indexOf('{'))).sid;
+        await send('40'); loop();
+      })().catch(e => { ready = null; sid = null; throw e; });
+      return ready;
+    }
+    async function emit(ev, data) {
+      await connect();
+      return new Promise((res, rej) => {
+        const id = ++seq;
+        acks.set(id, { res, rej, t: setTimeout(() => { acks.delete(id); rej(new Error('timeout')); }, 12000) });
+        send('42' + id + JSON.stringify([ev, data])).catch(rej);
+      });
+    }
+    return { emit };
+  })();
+  S._bm = {};
+  async function reportRead(tid, upto) {
+    if (!S.me || !tid || upto <= (S._bm[tid] || 0)) return;
+    S._bm[tid] = upto;
+    try { await sio.emit('topics.bookmark', { tid: +tid, index: upto }); } catch (e) { /* לא קריטי */ }
+  }
+  function trackRead() {
+    const d = S._topic; if (!S.me || !d) return;
+    let best = 0;
+    $$('.post[data-idx]').forEach(p => { const r = p.getBoundingClientRect(); if (r.top < innerHeight * 0.85) best = Math.max(best, +p.dataset.idx + 1); });
+    if (best) reportRead(d.tid, best);
+  }
+  let trackT = 0;
+  addEventListener('scroll', () => { if (!location.hash.startsWith('#/topic/')) return; clearTimeout(trackT); trackT = setTimeout(trackRead, 1200); }, { passive: true });
+
+  /* ---------------- אירועים גלובליים ---------------- */
+  document.addEventListener('click', e => {
+    const emo = e.target.closest('[data-emo]');
+    if (emo) { const ta = edTa(emo) || $('#chatText'); if (ta) insertText(ta, emo.dataset.emo); return; }
+    if (!e.target.closest('#emojiPan') && !e.target.closest('[data-act=emoji]')) closeEmoji();
+    if (!e.target.closest('.edwrap')) $$('.eddrop').forEach(x => { x.hidden = true; });
+    const spb = e.target.closest('button.extended-markdown-spoiler');
+    if (spb) { const tg = $(spb.dataset.bsTarget || ''); if (tg) { const on = tg.classList.toggle('show'); spb.setAttribute('aria-expanded', on); const ii = $('i', spb); if (ii) ii.className = on ? 'fa fa-eye-slash' : 'fa fa-eye'; } return; }
+    const tip = e.target.closest('i.extended-markdown-tooltip, .tip');
+    if (tip && tip.title) { toast(tip.title); return; }
+    const spl = e.target.closest('.spl'); if (spl) { spl.classList.toggle('on'); return; }
+    const fm = e.target.closest('[data-fmt]');
+    if (fm) { const ta = edTa(fm); if (ta) applyFmt(ta, fm.dataset.fmt); $$('.eddrop').forEach(x => { x.hidden = true; }); return; }
+    const el = e.target.closest('[data-act]');
+    if (el) {
+      const act = el.dataset.act;
+      if (act === 'login') { e.preventDefault(); loginDialog(); }
+      else if (act === 'close') closeModal();
+      else if (act === 'collapse') toggleSide();
+      else if (act === 'sexpand') { if (document.documentElement.dataset.side === 'mini' && innerWidth > 820) { e.preventDefault(); toggleSide(); setTimeout(() => { const q = $('#q'); if (q) q.focus(); }, 30); } }
+      else if (act === 'menu') { const s = $('#side'); if (s) s.classList.toggle('open'); }
+      else if (act === 'reload') route();
+      else if (act === 'notifs') { e.stopPropagation(); $('#pop') ? closePop() : showNotifs(el); }
+      else if (act === 'umenu') {
+        e.stopPropagation();
+        if ($('#pop')) { closePop(); return; }
+        popover(el, `<a class="pop-i" href="#/user/${enc(S.me.userslug)}">${ico('user')}הפרופיל שלי</a><a class="pop-i" href="${BASE}/user/${enc(S.me.userslug)}/settings" target="_blank" rel="noopener">${ico('star')}הגדרות חשבון</a><button class="pop-i" data-act="logout">${ico('out')}התנתקות</button>`);
+      }
+      else if (act === 'logout') { closePop(); logout(); }
+      else if (act === 'chat') startChat(el.dataset.uid, el);
+      else if (act === 'emoji') { const p = $('#emojiPan'); if (p) p.hidden = !p.hidden; }
+      else if (act === 'attach') { const f = el.closest('form'); const fi = $('.edfile:not([data-kind])', f) || $('#chatFile', f); if (fi) fi.click(); }
+      else if (act === 'upimg') { const fi = $('.edfile[data-kind=img]', el.closest('form')); if (fi) fi.click(); }
+      else if (act === 'drop') { const dd = $('.eddrop', el.parentElement); const was = dd.hidden; $$('.eddrop').forEach(x => { x.hidden = true; }); dd.hidden = !was; if (!dd.hidden) { const r = el.getBoundingClientRect(); dd.style.top = (r.bottom + 4) + 'px'; dd.style.left = Math.max(8, Math.min(r.left, innerWidth - 190)) + 'px'; } }
+      else if (act === 'color') { const f = el.closest('form'), c = $('.edcolor', f), ta = edTa(el); f._sel = [ta.selectionStart, ta.selectionEnd]; c.click(); }
+      else if (act === 'poll') pollDialog(el.closest('form'));
+      else if (act === 'poll-add') { const pf = $('#pollForm'); $('#poOpts').insertAdjacentHTML('beforeend', pf._row('')); }
+      else if (act === 'poll-del') { const r = el.closest('.porow'); if ($$('.porow').length > 1) r.remove(); else $('input', r).value = ''; }
+      else if (act === 'poll-remove') { if (S._pollForm) { S._pollForm._polls = []; updatePollBtn(S._pollForm); } closeModal(); }
+      else if (act === 'preview') { const f = el.closest('form'), sp = $('.edsplit', f), ta = $('textarea', f); const off = sp.classList.toggle('nosplit'); el.classList.toggle('on', !off); const lb = $('span', el); if (lb) lb.textContent = off ? 'הצגת תצוגה מקדימה' : 'הסתרת תצוגה מקדימה'; if (!off) refreshPreview(f); ta.focus(); }
+      else if (act === 'zen') { const f = el.closest('form'); f.classList.toggle('zen'); el.classList.toggle('on', f.classList.contains('zen')); }
+      else if (act === 'edhelp') edHelp();
+      else if (act === 'opencomp') openComposer();
+      else if (act === 'closecomp') { const f = $('#replyForm'); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
+      else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; delete f.dataset.toPid; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
+      else if (act === 'vote') doVote(el);
+      else if (act === 'bookmark') doBookmark(el);
+      else if (act === 'copylink') { const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
+      else if (act === 'quote') {
+        const ta = $('#replyText'); if (!ta) { needLogin('התחבר כדי להגיב.'); return; }
+        const f = $('#replyForm'); f.dataset.toPid = el.dataset.pid; $('#replyTo').textContent = '· בתגובה ל-' + el.dataset.user;
+        openComposer((ta.value ? ta.value + '\n' : '') + `@${el.dataset.user} `);
+      }
+      return;
+    }
+    // קישורים פנימיים של הפורום נפתחים בתוך התוכנה
+    const a = e.target.closest('a[href]');
+    if (a && !a.hasAttribute('data-ext') && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0 && !a.hasAttribute('download')) {
+      const l = internalLink(a.getAttribute('href'));
+      if (l) { e.preventDefault(); goInternal(l); }
+    }
+    if (!e.target.closest('#pop')) closePop();
+  });
+  document.addEventListener('input', e => { const t = e.target; if (t.id === 'chatText') { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; } });
+  document.addEventListener('input', e => { if (e.target.id === 'csearch') filterRooms(e.target.value); if (e.target.matches && e.target.matches('textarea.edta')) refreshPreview(e.target.form); if (e.target.id === 'quickText') { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 200) + 'px'; } });
+  document.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('edcolor')) { const f = e.target.closest('form'), ta = $('textarea', f); if (f._sel) ta.setSelectionRange(f._sel[0], f._sel[1]); ED_FMT.color = ['%(' + e.target.value + ')[', ']', 'טקסט צבעוני']; applyFmt(ta, 'color'); } });
+  document.addEventListener('change', e => { const t = e.target; if (t.id === 'chatFile' || (t.classList && t.classList.contains('edfile'))) { uploadFiles(t.files, edTa(t)); t.value = ''; } });
+  document.addEventListener('paste', e => { if ((e.target.id === 'chatText' || (e.target.matches && e.target.matches('textarea.edta'))) && e.clipboardData && e.clipboardData.files && e.clipboardData.files.length) { e.preventDefault(); uploadFiles(e.clipboardData.files, e.target); } });
+  document.addEventListener('dragover', e => { if (e.target.closest && e.target.closest('.cpane, .composer') && (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'))) e.preventDefault(); });
+  document.addEventListener('drop', e => { const h = e.target.closest && e.target.closest('.cpane, .composer'); if (h && e.dataTransfer && e.dataTransfer.files.length) { const ta = $('textarea:not([hidden])', h) || $('textarea', h); if (ta) { e.preventDefault(); uploadFiles(e.dataTransfer.files, ta); } } });
+  document.addEventListener('submit', e => { if (e.target.id === 'chatForm') { e.preventDefault(); sendChat(e.target); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); sendChat(e.target.form); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });
+
+  /* ---------------- הפעלה ---------------- */
+  setInterval(() => { if (S.me && !document.hidden) { refreshUnreadTopics(); refreshChatUnread(); } }, 60000);
+  async function init() {
+    applyTheme(); applySide();
+    document.body.innerHTML = '<div class="boot"><img src="' + LOGO + '" alt=""><div class="spin"></div></div>';
+    try { await loadSession(); } catch (e) { document.body.innerHTML = '<div class="boot"><p>לא הצלחנו להתחבר לפורום. בדוק את החיבור לאינטרנט.</p><button class="btn btn-primary" onclick="location.reload()">נסה שוב</button></div>'; return; }
+    renderShell();
+    window.addEventListener('hashchange', route);
+    route();
+  }
+  init();
+})();
