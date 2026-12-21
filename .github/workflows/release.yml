@@ -95,7 +95,13 @@ jobs:
           UI_ONLY: ${{ inputs.ui_only }}
         run: |
           $sha = (git rev-parse HEAD).Trim()
-          $files = if ($env:UI_ONLY -eq 'true') { @('release\OtzariaForum-UI.zip') } else { @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip') }
+          if ($env:UI_ONLY -eq 'true') {
+            # גרסת ממשק בלבד נהיית "האחרונה" ב-GitHub, ולכן הקישור הקבוע releases/latest/download/OtzariaForum-Setup.exe היה נשבר.
+            # מצרפים אליה את המתקין של הגרסה האחרונה הקיימת (העתק, בלי בנייה מחדש), כדי שהקישור ימשיך להוריד מתקין תקין.
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'OtzariaForum-Setup.exe' --dir release
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'release\OtzariaForum-Setup.exe')) { throw 'לא נמצא מתקין קודם לצרף לגרסת הממשק. פרסם קודם גרסה מלאה.' }
+          }
+          $files = @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip')
           $ra = @("v$($env:VERSION)") + $files + @('--target', $sha, '--title', "גרסה $($env:VERSION)")
           if ($env:NOTES) { $ra += @('--notes', $env:NOTES) } else { $ra += '--generate-notes' }
           if ($env:PRERELEASE -eq 'true') { $ra += '--prerelease' }
