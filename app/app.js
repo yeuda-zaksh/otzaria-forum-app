@@ -79,6 +79,9 @@
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
     up: '<path d="m18 15-6-6-6 6"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+    flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+    undo: '<path d="M3 7v6h6M3 13a9 9 0 1 0 3-7"/>',
     pencil: '<path d="M12 20h9M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     next: '<path d="m9 18 6-6-6-6"/>',
@@ -353,17 +356,20 @@
     const f = $('input,textarea,select', l); if (f) setTimeout(() => f.focus(), 30);
   }
   const closeModal = () => { const l = $('#layer'); if (l) l.innerHTML = ''; };
+  // חלונית צפה: מיקום קבוע ביחס לחלון (fixed), כך שלעולם לא מאריכה את הדף ולא גוררת גלילה. גובהה מוגבל וגולל בפנים.
+  // המיקום מחושב מחדש בכל פעם שהתוכן משתנה (למשל "טוען…" שמוחלף ברשימה ארוכה).
+  function placePop(p, anchor) {
+    const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = Math.min(p.offsetHeight, innerHeight - 16);
+    const top = r.bottom + 8 + h > innerHeight ? r.top - h - 8 : r.bottom + 8; // מעל הכפתור אם אין מקום מתחתיו (למשל בתחתית סרגל הצד)
+    p.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+    p.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'; // מיושר לקצה הימני של הכפתור, בתוך גבולות המסך
+  }
   function popover(anchor, html) {
     closePop();
-    const r = anchor.getBoundingClientRect();
     const p = document.createElement('div'); p.className = 'pop'; p.id = 'pop'; p.innerHTML = html;
     document.body.appendChild(p);
-    const w = p.offsetWidth, h = p.offsetHeight;
-    // נפתח מעל הכפתור אם אין מקום מתחתיו (למשל בתחתית סרגל הצד)
-    const top = r.bottom + 8 + h > innerHeight ? r.top - h - 8 : r.bottom + 8;
-    p.style.top = Math.max(8, top) + scrollY + 'px';
-    // מיושר לקצה הימני של הכפתור, בתוך גבולות המסך
-    p.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    placePop(p, anchor);
+    new MutationObserver(() => placePop(p, anchor)).observe(p, { childList: true, subtree: true });
   }
   const closePop = () => { const p = $('#pop'); if (p) p.remove(); };
 
@@ -568,8 +574,7 @@
         <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}" data-slug="${esc(u.userslug || '')}">${ico('reply')}<span>הגב</span></button>
         ${mine ? '' : `<button class="pact" data-act="chat" data-uid="${p.uid}" title="שלח הודעה פרטית">${ico('chat')}<span>הודעה</span></button>`}
         <button class="pact ${p.bookmarked ? 'on' : ''}" data-act="bookmark" data-pid="${p.pid}" title="שמור">${ico('bookmark')}</button>
-        <button class="pact" data-act="copylink" data-pid="${p.pid}" title="העתק קישור">${ico('link')}</button>
-        <a class="pact" data-ext href="${BASE}/post/${p.pid}" target="_blank" rel="noopener" title="פתח בפורום המלא (עריכה, דיווח ועוד)">${ico('ext')}</a>
+        <button type="button" class="pact" data-act="postmenu" data-pid="${p.pid}" data-idx="${p.index}" data-edit="${p.display_edit_tools ? 1 : 0}" data-del="${p.display_delete_tools ? 1 : 0}" data-deleted="${p.deleted ? 1 : 0}" data-mine="${mine ? 1 : 0}" title="עוד פעולות" aria-label="עוד פעולות" aria-haspopup="true">${ico('dots')}</button>
       </footer>
     </article>`;
   }
@@ -853,6 +858,11 @@
       return { html: `<div class="wrap">${head}${html}${pager(d.pagination, '#/search?q=' + enc(q))}</div>`, title: 'חיפוש: ' + q };
     } catch (e) { return { html: `<div class="wrap narrow">${head}${errorView(e)}</div>`, title: 'חיפוש' }; }
   }
+  // סוג הנושא (כמו בפורום): נשמר כקידומת בכותרת, "סוג | כותרת"
+  const TOPIC_TYPES = ['באג', 'בירור', 'בעיה', 'בקשה', 'בקשת מידע', 'המלצה', 'עדכון', 'הסבר', 'הצעת ייעול', 'להורדה', 'מדריך', 'סקר', 'עזרה', 'שאלה', 'שיתוף'];
+  const VERSION_CIDS = ['2', '6']; // בקטגוריות האלה הפורום דורש אישור שיש את הגרסה האחרונה של התוכנה
+  const splitType = t => { t = String(t || ''); for (const k of TOPIC_TYPES) if (t.startsWith(k + ' | ')) return [k, t.slice(k.length + 3)]; return ['', t]; };
+  const typeSelect = cur => `<label>סוג הנושא<select name="ttype" required><option value="">בחר סוג…</option>${TOPIC_TYPES.map(k => `<option${k === cur ? ' selected' : ''}>${k}</option>`).join('')}</select></label>`;
   async function vNew(cid) {
     if (!S.me) return { html: `<div class="wrap narrow">${pageHead('נושא חדש', '')}<div class="card gate"><p>כדי לפתוח נושא חדש צריך להתחבר.</p><button class="btn btn-primary" data-act="login">התחברות</button></div></div>`, title: 'נושא חדש' };
     const flat = [];
@@ -860,7 +870,9 @@
     const html = `<div class="wrap narrow">${pageHead('נושא חדש', 'שתף שאלה, הצעה או עדכון עם הקהילה')}
       <form class="card composer form" id="newForm">
         <label>קטגוריה<select name="cid" required><option value="">בחר קטגוריה…</option>${flat.map(c => `<option value="${c[0]}" ${String(c[0]) === String(cid) ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select></label>
+        ${typeSelect('')}
         <label>כותרת<input name="title" maxlength="120" required placeholder="במה מדובר?"></label>
+        <label class="check verchk"${VERSION_CIDS.includes(String(cid)) ? '' : ' hidden'}><input type="checkbox" name="ver"> חובה לסמן: יש לי את גרסת התוכנה האחרונה המעודכנת</label>
         <label>תגיות <small class="muted">(מופרדות בפסיק, לא חובה)</small><input name="tags" placeholder="למשל: הורדה, באג"></label>
         ${toolbar()}
         <div class="edsplit">
@@ -1062,11 +1074,76 @@
     btn.disabled = true; err.hidden = true;
     try {
       const tags = f.tags.value.split(/[,،]/).map(x => x.trim()).filter(Boolean);
-      const r = await write('POST', '/topics', { cid: +f.cid.value, title: f.title.value.trim(), content: f.content.value, tags, ...pollsOf(f) });
+      if (!f.ttype.value) throw new Error('אנא בחר סוג נושא.');
+      if (VERSION_CIDS.includes(String(f.cid.value)) && !f.ver.checked) throw new Error('חובה לסמן "יש לי את גרסת התוכנה האחרונה המעודכנת" כדי לפתוח נושא בקטגוריה זו.');
+      const r = await write('POST', '/topics', { cid: +f.cid.value, title: f.ttype.value + ' | ' + splitType(f.title.value.trim())[1], content: f.content.value, tags, ...pollsOf(f) });
       const t = r && (r.topicData || r);
       toast('הנושא פורסם', 'ok');
       location.hash = t && t.tid ? `#/topic/${t.tid}/${enc(String(t.slug || '').split('/')[1] || '')}` : '#/recent';
     } catch (x) { err.textContent = x.message || 'לא הצלחנו לפרסם את הנושא.'; err.hidden = false; btn.disabled = false; }
+  }
+  function postMenu(el) {
+    const d = el.dataset, pid = d.pid, item = (act, icon, label, extra) => `<button type="button" class="pop-i" data-act="${act}" data-pid="${pid}" data-idx="${d.idx}"${extra || ''}>${ico(icon)}${label}</button>`;
+    popover(el, [
+      d.edit === '1' ? item('postedit', 'pencil', 'עריכה') : '',
+      d.del === '1' ? (d.deleted === '1' ? item('postrestore', 'undo', 'שחזור') : item('postdel', 'trash', 'מחיקה')) : '',
+      d.mine === '1' || !S.me ? '' : item('postflag', 'flag', 'דיווח'),
+      item('copylink', 'link', 'העתקת קישור'),
+      `<a class="pop-i" data-ext href="${BASE}/post/${pid}" target="_blank" rel="noopener">${ico('ext')}פתיחה בפורום המלא</a>`
+    ].join(''));
+  }
+  async function deletePost(pid, idx, restore) {
+    const tm = location.hash.match(/#\/topic\/(\d+)/), isOp = String(idx) === '0' && tm;
+    const what = isOp ? 'הנושא כולו' : 'ההודעה';
+    if (!restore && !confirm('למחוק את ' + what + '? אפשר יהיה לשחזר רק על ידי מנהלי הפורום.')) return;
+    try {
+      await write(restore ? 'PUT' : 'DELETE', isOp ? `/topics/${tm[1]}/state` : `/posts/${pid}/state`);
+      toast(restore ? 'שוחזר' : (isOp ? 'הנושא נמחק' : 'ההודעה נמחקה'), 'ok');
+      if (isOp && !restore) location.hash = '#/recent'; else route(true);
+    } catch (x) { toast(x.message || 'הפעולה נכשלה', 'err'); }
+  }
+  function flagPost(pid) {
+    if (needLogin('התחבר כדי לדווח.')) return;
+    modal(`<h2 class="vilna">דיווח על הודעה</h2><form class="form" id="flagForm" data-pid="${pid}"><label>מה הבעיה?<textarea name="reason" rows="4" maxlength="500" required dir="auto" placeholder="פרט בקצרה למה ההודעה צריכה בדיקה של הצוות"></textarea></label><div class="err" id="flagErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">שליחת דיווח</button><button class="btn" type="button" data-act="closemodal">ביטול</button></div></form>`, 'dlg-sm');
+    setTimeout(() => { const t = $('#flagForm textarea'); if (t) t.focus(); }, 100);
+  }
+  async function submitFlag(f) {
+    const btn = $('button[type=submit]', f), err = $('#flagErr'); btn.disabled = true; err.hidden = true;
+    try { await write('POST', '/flags', { type: 'post', id: +f.dataset.pid, reason: f.reason.value.trim() }); closeModal(); toast('הדיווח נשלח לצוות', 'ok'); }
+    catch (x) { err.textContent = x.message || 'שליחת הדיווח נכשלה.'; err.hidden = false; btn.disabled = false; }
+  }
+  async function editPost(pid, idx) {
+    closePop();
+    if (needLogin('התחבר כדי לערוך.')) return;
+    const tm = location.hash.match(/#\/topic\/(\d+)/), isOp = String(idx) === '0';
+    try {
+      const raw = await (await fetch(`${API3}/posts/${pid}/raw`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })).json();
+      const content = typeof raw.response === 'string' ? raw.response : (raw.response && raw.response.content) || '';
+      let td = null; if (isOp && tm) { try { td = await api(`/topic/${tm[1]}`, { fresh: true }); } catch (x) { /* */ } }
+      const ty = td ? splitType(dec(td.titleRaw || td.title || '')) : ['', ''];
+      modal(`<h2 class="vilna">עריכת הודעה</h2>
+        <form class="form" id="editForm" data-pid="${pid}" data-op="${isOp && td ? 1 : 0}">
+          ${isOp && td ? typeSelect(ty[0]) + `<label>כותרת<input name="title" maxlength="120" required value="${esc(ty[1])}"></label>` : ''}
+          ${toolbar()}
+          <div class="edsplit"><textarea id="editText" class="edta" name="content" rows="10" dir="auto" required>${esc(content)}</textarea>${previewBox()}</div>
+          <div class="err" id="editErr" hidden></div>
+          <div class="row"><button class="btn btn-primary" type="submit">שמירה</button><button class="btn" type="button" data-act="closemodal">ביטול</button></div>
+        </form>`, 'dlg-lg');
+      const f = $('#editForm'); f._td = td; refreshPreview(f); setTimeout(() => $('#editText').focus(), 100);
+    } catch (x) { toast(x.message || 'לא הצלחנו לטעון את ההודעה לעריכה', 'err'); }
+  }
+  async function submitEdit(f) {
+    const btn = $('button[type=submit]', f), err = $('#editErr'); btn.disabled = true; err.hidden = true;
+    try {
+      const body = { content: f.content.value };
+      if (f.dataset.op === '1') {
+        if (!f.ttype.value) throw new Error('אנא בחר סוג נושא.');
+        body.title = f.ttype.value + ' | ' + splitType(f.title.value.trim())[1];
+        if (f._td && f._td.tags) body.tags = f._td.tags.map(t => t.value);
+      }
+      await write('PUT', `/posts/${f.dataset.pid}`, body);
+      closeModal(); toast('ההודעה עודכנה', 'ok'); route(true);
+    } catch (x) { err.textContent = x.message || 'השמירה נכשלה.'; err.hidden = false; btn.disabled = false; }
   }
   async function doVote(btn) {
     if (needLogin('התחבר כדי להצביע.')) return;
@@ -1291,7 +1368,7 @@
     const c = S._chat; if (!c || String(c.id) !== String(id) || document.hidden) return;
     const last = c.msgs[c.msgs.length - 1]; if (!last || !last.messageId || (c.seenMid || 0) >= last.messageId) return;
     c.seenMid = last.messageId;
-    try { await sio.emit('modules.chats.markRead', +id); } catch (e) { /* לא קריטי */ } // מסמן את השיחה כנקראה בשרת, אחרת המונה בסמל הצ'אט נשאר
+    try { await write('DELETE', `/chats/${id}/state`); } catch (e) { /* לא קריטי */ } // סימון השיחה כנקראה בשרת (ב-API של הפורום DELETE על state = נקראה, PUT = לא נקראה). אחרת היא נשארת "לא נקראה" בפורום עצמו
     try { await sio.emit('plugins.chatReadReceipts.markSeen', { roomId: +id, mid: last.messageId, timestamp: last.timestamp }); } catch (e) { /* לא קריטי */ }
     const rm = (S._rooms || []).find(r => String(r.roomId) === String(id)); if (rm && rm.unread) { rm.unread = 0; refreshChatUnread(); }
   }
@@ -1874,6 +1951,12 @@
       else if (act === 'zen') { const f = el.closest('form'); f.classList.toggle('zen'); el.classList.toggle('on', f.classList.contains('zen')); }
       else if (act === 'edhelp') edHelp();
       else if (act === 'opencomp') openComposer();
+      else if (act === 'postmenu') { e.stopPropagation(); if ($('#pop')) closePop(); else postMenu(el); }
+      else if (act === 'postedit') editPost(el.dataset.pid, el.dataset.idx);
+      else if (act === 'postdel') { closePop(); deletePost(el.dataset.pid, el.dataset.idx, false); }
+      else if (act === 'postrestore') { closePop(); deletePost(el.dataset.pid, el.dataset.idx, true); }
+      else if (act === 'postflag') { closePop(); flagPost(el.dataset.pid); }
+      else if (act === 'closemodal') closeModal();
       else if (act === 'closecomp') { const f = $('#replyForm'); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; delete f.dataset.toPid; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
       else if (act === 'vote') doVote(el);
@@ -1885,7 +1968,7 @@
       else if (act === 'react') { e.stopPropagation(); toggleReact(el); }
       else if (act === 'reactadd') { e.stopPropagation(); if ($('#pop')) closePop(); else reactPicker(el); }
       else if (act === 'bookmark') doBookmark(el);
-      else if (act === 'copylink') { const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
+      else if (act === 'copylink') { closePop(); const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
       else if (act === 'quote') {
         const ta = $('#replyText'); if (!ta) { needLogin('התחבר כדי להגיב.'); return; }
         const f = $('#replyForm'); f.dataset.toPid = el.dataset.pid; $('#replyTo').textContent = '· בתגובה ל-' + el.dataset.user;
@@ -1904,16 +1987,19 @@
   document.addEventListener('input', e => { const t = e.target; if (t.id === 'chatText') { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; } });
   document.addEventListener('input', e => { if (e.target.id === 'csearch') filterRooms(e.target.value); if (e.target.matches && e.target.matches('textarea.edta')) refreshPreview(e.target.form); if (e.target.id === 'quickText') { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 200) + 'px'; } });
   document.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('edcolor')) { const f = e.target.closest('form'), ta = $('textarea', f); if (f._sel) ta.setSelectionRange(f._sel[0], f._sel[1]); ED_FMT.color = ['%(' + e.target.value + ')[', ']', 'טקסט צבעוני']; applyFmt(ta, 'color'); } });
-  document.addEventListener('change', e => { const t = e.target; if (t.id === 'picFile') { uploadPicture(t.files[0]); t.value = ''; return; } if (t.id === 'chatFile' || (t.classList && t.classList.contains('edfile'))) { uploadFiles(t.files, edTa(t)); t.value = ''; } });
+  document.addEventListener('change', e => { const t = e.target; if (t.name === 'cid' && t.form && t.form.id === 'newForm') { const v = $('.verchk', t.form); if (v) v.hidden = !VERSION_CIDS.includes(String(t.value)); } if (t.id === 'picFile') { uploadPicture(t.files[0]); t.value = ''; return; } if (t.id === 'chatFile' || (t.classList && t.classList.contains('edfile'))) { uploadFiles(t.files, edTa(t)); t.value = ''; } });
   document.addEventListener('paste', e => { if ((e.target.id === 'chatText' || (e.target.matches && e.target.matches('textarea.edta'))) && e.clipboardData && e.clipboardData.files && e.clipboardData.files.length) { e.preventDefault(); uploadFiles(e.clipboardData.files, e.target); } });
   document.addEventListener('dragover', e => { if (e.target.closest && e.target.closest('.cpane, .composer') && (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'))) e.preventDefault(); });
   document.addEventListener('drop', e => { const h = e.target.closest && e.target.closest('.cpane, .composer'); if (h && e.dataTransfer && e.dataTransfer.files.length) { const ta = $('textarea:not([hidden])', h) || $('textarea', h); if (ta) { e.preventDefault(); uploadFiles(e.dataTransfer.files, ta); } } });
   document.addEventListener('submit', e => {
     if (e.target.id === 'chatForm') { e.preventDefault(); sendChat(e.target); }
+    else if (e.target.id === 'editForm') { e.preventDefault(); submitEdit(e.target); }
+    else if (e.target.id === 'flagForm') { e.preventDefault(); submitFlag(e.target); }
     else if (e.target.dataset && e.target.dataset.sform) { e.preventDefault(); saveSettingsForm(e.target); }
     else if (e.target.classList && e.target.classList.contains('usearch')) { e.preventDefault(); location.hash = usersHash(e.target.q.value.trim(), e.target.dataset.sort || '', 1); }
   });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); sendChat(e.target.form); } });
+  window.addEventListener('scroll', e => { if ($('#pop') && e.target === document) closePop(); }, { passive: true, capture: true }); // גלילת הדף סוגרת חלונית צפה (היא קבועה ביחס לחלון)
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });
 
