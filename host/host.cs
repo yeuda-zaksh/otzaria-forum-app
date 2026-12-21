@@ -210,6 +210,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             {
                 SetMemoryLow(false);
                 if (updatePending) { updatePending = false; var ignored = CheckForUpdateAsync(); }
+                else { var ignored2 = CheckForUpdateAsync(true); }
                 if (uiStale) { uiStale = false; try { web.CoreWebView2.Reload(); } catch (Exception) { } }
                 if (!Visible) Show();
                 if (WindowState == FormWindowState.Minimized) WindowState = lastState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
@@ -553,7 +554,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             }
             core.Navigate(Entry);
             // בהפעלה שקטה ברקע לא קופצים חלונות: בדיקת העדכון נדחית עד שהמשתמש פותח את החלון
-            if (selftest == null) { if (startedHidden) updatePending = true; else { var ignored = CheckForUpdateAsync(); } }
+            if (selftest == null) { if (startedHidden) updatePending = true; else { var ignored = CheckForUpdateAsync(); } StartUpdateTimer(); }
         }
 
         /* ---------------- עדכון התוכנה ---------------- */
@@ -570,11 +571,23 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             return wc;
         }
 
-        async Task CheckForUpdateAsync()
+        // periodic: בדיקה חוזרת בזמן שהתוכנה רצה (אחת לכמה שעות ובכל חזרה מהמגש): מעדכנת רק את הממשק, בשקט, ולא קופצת עם חלון עדכון מלא
+        DateTime lastUpdateCheck = DateTime.MinValue;
+        System.Windows.Forms.Timer updateTimer;
+        void StartUpdateTimer()
+        {
+            if (selftest != null || updateTimer != null) return;
+            updateTimer = new System.Windows.Forms.Timer(); updateTimer.Interval = 3 * 60 * 60 * 1000;
+            updateTimer.Tick += delegate { var ignored = CheckForUpdateAsync(true); };
+            updateTimer.Start();
+        }
+        async Task CheckForUpdateAsync(bool periodic = false)
         {
             try
             {
-                await Task.Delay(4000); // לא מפריעים לטעינה הראשונית
+                if (periodic && (DateTime.UtcNow - lastUpdateCheck).TotalMinutes < 30) return;
+                lastUpdateCheck = DateTime.UtcNow;
+                await Task.Delay(periodic ? 100 : 4000); // לא מפריעים לטעינה הראשונית
                 string json = await Task.Run(() =>
                 {
                     try { using (WebClient wc = NewClient()) { return wc.DownloadString(ApiUrl); } }
@@ -594,7 +607,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 {
                     if (await TryUiUpdateAsync(uiAsset.Groups[1].Value, latest, current)) return;
                 }
-                if (!asset.Success || latest <= current) return;
+                if (periodic || !asset.Success || latest <= current) return; // עדכון מלא (עם סגירה והתקנה) מוצע רק בהפעלה, לא באמצע העבודה
                 string url = asset.Groups[1].Value;
                 if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
                 DialogResult r = MessageBox.Show(

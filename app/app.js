@@ -1936,7 +1936,7 @@
       else if (act === 'logout') { closePop(); logout(); }
       else if (act === 'notifpull') pullNotifFromForum(true).then(ok => toast(ok ? 'ההגדרות נטענו מהפורום' : 'הטעינה נכשלה', ok ? 'ok' : 'err'));
       else if (act === 'hostset') { e.preventDefault(); closePop(); hostSettings(); }
-      else if (act === 'hosttest') hostMsg('notifytest');
+      else if (act === 'hosttest') { hostMsg('notifytest'); toast('נשלחה התראת בדיקה. לא רואה אותה? פתח את מרכז ההתראות של Windows (Win+N) ובדוק שמצב "נא לא להפריע" כבוי.'); }
       else if (act === 'chat') startChat(el.dataset.uid, el);
       else if (act === 'emoji') { const p = $('#emojiPan'); if (p) p.hidden = !p.hidden; }
       else if (act === 'attach') { const f = el.closest('form'); const fi = $('.edfile:not([data-kind])', f) || $('#chatFile', f); if (fi) fi.click(); }
