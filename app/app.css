@@ -613,3 +613,34 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 .rcpt i { font-style: normal; font-size: 11px; }
 .rcpt.read, .rcpt.partial { opacity: 1; color: #1d6fdc; }
 .msg.mine .bub .rcpt.read, .msg.mine .bub .rcpt.partial { color: #0b5cbf; }
+
+/* ---------- לייק ודיסלייק ---------- */
+.vote { display: inline-flex; align-items: center; gap: 2px; border-radius: 999px; background: var(--c3); padding: 0 2px; }
+.vote b { min-width: 22px; text-align: center; font-size: 14px; }
+.vote .pact { background: transparent; padding: 6px 8px; }
+.vote .pact[disabled] { opacity: .4; cursor: not-allowed; }
+.vote .pact.on { color: var(--pri); }
+.vote .pact.on.down { color: #b3261e; }
+.vote.busy { opacity: .6; pointer-events: none; }
+.ic.flip { transform: rotate(180deg); }
+.vote .pact .ic { width: 19px; height: 19px; }
+.vote .pact.on .ic { fill: currentColor; fill-opacity: .2; }
+
+/* ---------- מסגרת החלון כחלק מהממשק (בתוכנת שולחן העבודה בלבד) ---------- */
+.winbar, .rgrip { display: none; }
+html.host { --tb: 32px; }
+html.host .winbar { display: flex; position: sticky; top: 0; z-index: 95; height: var(--tb); flex: none; align-items: stretch; justify-content: flex-start; direction: ltr; background: var(--bg); user-select: none; -webkit-user-select: none; }
+html.host .rgrip { display: block; position: fixed; z-index: 300; }
+html.maxed .rgrip { display: none !important; }
+.wctl { display: flex; direction: ltr; }
+.wbtn { width: 46px; height: 100%; border: 0; background: transparent; color: var(--ink); display: grid; place-items: center; padding: 0; cursor: default; }
+.wbtn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+.wbtn:hover { background: rgba(128, 128, 128, .2); }
+.wbtn.wclose:hover { background: #e81123; color: #fff; }
+.wbtn .i-rest { display: none; }
+html.maxed .wbtn .i-rest { display: block; }
+html.maxed .wbtn .i-max { display: none; }
+html.host .mbar { top: var(--tb); }
+html.host .chatapp { height: calc(100vh - var(--tb)); height: calc(100dvh - var(--tb)); }
+@media (max-width: 820px) { html.host .chatapp { height: calc(100dvh - 56px - var(--tb)); } }
+html.host .side-top { -webkit-app-region: no-drag; }

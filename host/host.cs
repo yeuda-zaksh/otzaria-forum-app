@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -47,8 +48,88 @@ namespace OtzariaForum
         bool selftestStarted;
         bool inAuth; // בתהליך התחברות עם Google
 
+        /* ---------------- מסגרת החלון כחלק מהממשק ---------------- */
+        // החלון ללא מסגרת מערכת: סרגל הכותרת וכפתורי החלון (מימין לשמאל: סגירה, הגדלה, מזעור) מצוירים בממשק עצמו בצד שמאל.
+        // הממשק שולח הודעות (גרירה, שינוי גודל, כפתורים) והחלון מבצע אותן.
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref Margins m);
+        [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
+        const int WM_SYSCOMMAND = 0x0112, WM_NCCALCSIZE = 0x0083, SC_MOVE = 0xF010, SC_SIZE = 0xF000;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style |= 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000; // WS_THICKFRAME | MINIMIZEBOX | MAXIMIZEBOX | SYSMENU (שינוי גודל, הצמדה ותפריט שורת המשימות)
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) { m.Result = IntPtr.Zero; return; } // כל החלון הוא אזור הלקוח
+            base.WndProc(ref m);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { Margins mg = new Margins(); mg.Left = 1; mg.Right = 1; mg.Top = 1; mg.Bottom = 1; DwmExtendFrameIntoClientArea(Handle, ref mg); } catch (Exception) { } // צל וזוויות מעוגלות
+            UpdateMaxBounds();
+        }
+
+        // כשמגדילים, החלון תופס רק את שטח העבודה (לא מכסה את שורת המשימות)
+        void UpdateMaxBounds()
+        {
+            try
+            {
+                Screen sc = Screen.FromHandle(Handle);
+                Rectangle wa = sc.WorkingArea, b = sc.Bounds;
+                MaximizedBounds = new Rectangle(wa.X - b.X, wa.Y - b.Y, wa.Width, wa.Height);
+            }
+            catch (Exception) { }
+        }
+
+        protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); if (WindowState == FormWindowState.Normal) UpdateMaxBounds(); }
+
+        FormWindowState lastState = FormWindowState.Normal;
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (WindowState != lastState && WindowState != FormWindowState.Minimized) { lastState = WindowState; SendWindowState(); }
+        }
+
+        void SendWindowState()
+        {
+            try { if (web != null && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "max" : "normal"); } catch (Exception) { }
+        }
+
+        void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                if (e.Source == null || !e.Source.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) return; // רק מהממשק שלנו
+                string msg = e.TryGetWebMessageAsString();
+                if (msg == "ready") SendWindowState();
+                else if (msg == "min") WindowState = FormWindowState.Minimized;
+                else if (msg == "max") WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                else if (msg == "close") Close();
+                else if (msg == "drag") { ReleaseCapture(); SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)(SC_MOVE + 2), IntPtr.Zero); }
+                else if (msg != null && msg.StartsWith("resize:"))
+                {
+                    int dir; // 1 שמאל, 2 ימין, 3 למעלה, 4 למעלה-שמאל, 5 למעלה-ימין, 6 למטה, 7 למטה-שמאל, 8 למטה-ימין
+                    if (WindowState == FormWindowState.Normal && int.TryParse(msg.Substring(7), out dir) && dir >= 1 && dir <= 8)
+                    { ReleaseCapture(); SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)(SC_SIZE + dir), IntPtr.Zero); }
+                }
+            }
+            catch (Exception) { }
+        }
+
         public MainForm(string selftestOut)
         {
+            FormBorderStyle = FormBorderStyle.None;
             selftest = selftestOut;
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
             appDir = Path.Combine(baseDir, "app");
@@ -103,6 +184,7 @@ namespace OtzariaForum
             core.AddWebResourceRequestedFilter(Prefix + "*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnResource;
             core.NavigationStarting += OnNavigationStarting;
+            core.WebMessageReceived += OnWebMessage;
             core.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
             {
                 e.Handled = true;

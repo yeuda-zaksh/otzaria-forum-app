@@ -7,6 +7,15 @@
   'use strict';
 
   const BASE = '/forum';
+  /* ---- מסגרת החלון של התוכנה (WebView2): כפתורי החלון בצד שמאל, בתוך הממשק ---- */
+  const HOST = !!(window.chrome && window.chrome.webview) || /[?&]host=1\b/.test(location.search);
+  const hostMsg = m => { try { window.chrome.webview.postMessage(m); } catch (e) { /* בדפדפן רגיל אין חלון לשלוט בו */ } };
+  if (HOST) document.documentElement.classList.add('host');
+  const WINBAR = HOST ? `<div class="winbar" id="winbar" aria-label="סרגל חלון"><div class="wctl">
+      <button class="wbtn wclose" data-win="close" title="סגור" aria-label="סגור"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg></button>
+      <button class="wbtn wmax" data-win="max" title="הגדל / שחזר" aria-label="הגדל או שחזר"><svg class="i-max" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg><svg class="i-rest" viewBox="0 0 10 10"><path d="M3 3V1h6v6H7M1 3h6v6H1z"/></svg></button>
+      <button class="wbtn wmin" data-win="min" title="מזער" aria-label="מזער"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+    </div></div>` : '';
   const API = BASE + '/api';
   const API3 = BASE + '/api/v3';
   const LOGO = BASE + '/assets/uploads/system/site-logo.png';
@@ -59,6 +68,8 @@
     heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
     pin: '<path d="M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    thumbup: '<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.280a2 2 0 0 0 2-1.700l1.380-9a2 2 0 0 0-2-2.300zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>',
+    thumbdown: '<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.720a2 2 0 0 0-2 1.700l-1.380 9a2 2 0 0 0 2 2.300zm7-13h2.670A2.310 2.310 0 0 1 22 4v7a2.310 2.310 0 0 1-2.330 2H17"/>',
     tick: '<path d="m5 12.5 4.500 4.500L19 7.500"/>',
     tick2: '<path d="m1.500 12.500 4.500 4.500L15 8M9 16l1 1L21 7.500"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
@@ -234,6 +245,7 @@
         </div>
       </aside>
       <div class="main">
+        ${WINBAR}
         <div class="mbar"><button class="iconbtn" data-act="menu" aria-label="תפריט">${ico('list')}</button><a class="brand" href="#/"><img src="${LOGO}" alt=""><span class="vilna">פורום אוצריא</span></a></div>
         <main id="view" tabindex="-1"></main>
         <footer class="foot"><div class="foot-in">
@@ -502,7 +514,11 @@
       <div class="prose" dir="auto">${p.content}</div>
       ${p.polls && p.polls.length ? `<div class="pollnote">${ico('poll')}בפוסט הזה יש סקר. <a href="${BASE}/post/${p.pid}" data-ext target="_blank" rel="noopener">להצבעה ולתוצאות, פתח בפורום המלא</a></div>` : ''}
       <footer class="post-f">
-        <button class="pact ${p.upvoted ? 'on' : ''}" data-act="vote" data-pid="${p.pid}" title="הצבע בעד">${ico('up')}<b>${fmt(p.votes)}</b></button>
+        <span class="vote" data-pid="${p.pid}">
+          <button class="pact ${p.upvoted ? 'on' : ''}" data-act="vote" data-dir="up" data-pid="${p.pid}" title="לייק (בעד)" aria-label="לייק"${mine ? ' disabled' : ''}>${ico('thumbup')}</button>
+          <b data-n="${Number(p.votes) || 0}">${fmt(p.votes)}</b>
+          ${d['downvote:disabled'] || (d.privileges && d.privileges['posts:downvote'] === false) ? '' : `<button class="pact ${p.downvoted ? 'on down' : ''}" data-act="vote" data-dir="down" data-pid="${p.pid}" title="דיסלייק (נגד)" aria-label="דיסלייק"${mine ? ' disabled' : ''}>${ico('thumbdown')}</button>`}
+        </span>
         <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}">${ico('reply')}<span>הגב</span></button>
         ${mine ? '' : `<button class="pact" data-act="chat" data-uid="${p.uid}" title="שלח הודעה פרטית">${ico('chat')}<span>הודעה</span></button>`}
         <button class="pact ${p.bookmarked ? 'on' : ''}" data-act="bookmark" data-pid="${p.pid}" title="שמור">${ico('bookmark')}</button>
@@ -830,12 +846,19 @@
   }
   async function doVote(btn) {
     if (needLogin('התחבר כדי להצביע.')) return;
-    const pid = btn.dataset.pid, on = btn.classList.contains('on');
+    const pid = btn.dataset.pid, dir = btn.dataset.dir === 'down' ? -1 : 1, on = btn.classList.contains('on');
+    const box = btn.closest('.vote'), up = $('[data-dir=up]', box), down = $('[data-dir=down]', box), cnt = $('b', box);
+    const cur = up.classList.contains('on') ? 1 : (down && down.classList.contains('on') ? -1 : 0); // ההצבעה הקיימת שלי
+    const next = on ? 0 : dir;
+    box.classList.add('busy');
     try {
-      await write(on ? 'DELETE' : 'PUT', `/posts/${pid}/vote`, on ? undefined : { delta: 1 });
-      btn.classList.toggle('on', !on);
-      const b = $('b', btn); b.textContent = String(Math.max(0, (parseInt(b.textContent, 10) || 0) + (on ? -1 : 1)));
+      await write(next === 0 ? 'DELETE' : 'PUT', `/posts/${pid}/vote`, next === 0 ? undefined : { delta: next });
+      up.classList.toggle('on', next === 1);
+      if (down) { down.classList.toggle('on', next === -1); down.classList.toggle('down', next === -1); }
+      const n = (parseInt(cnt.dataset.n, 10) || 0) + (next - cur);
+      cnt.dataset.n = n; cnt.textContent = fmt(n);
     } catch (x) { toast(x.message || 'ההצבעה נכשלה', 'err'); }
+    box.classList.remove('busy');
   }
   async function doBookmark(btn) {
     if (needLogin('התחבר כדי לשמור פוסטים.')) return;
@@ -1222,6 +1245,27 @@
   }
   let trackT = 0;
   addEventListener('scroll', () => { if (!location.hash.startsWith('#/topic/')) return; clearTimeout(trackT); trackT = setTimeout(trackRead, 1200); }, { passive: true });
+
+  /* ---------------- מסגרת החלון: גרירה, שינוי גודל וכפתורים ---------------- */
+  if (HOST) {
+    document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-win]'); if (b) hostMsg(b.dataset.win); });
+    // גרירת החלון מסרגל הכותרת ומראש סרגל הצד; לחיצה כפולה מגדילה או משחזרת
+    document.addEventListener('mousedown', e => {
+      if (e.button !== 0 || !e.target.closest) return;
+      const t = e.target.closest('.winbar, .side-top'); if (!t || e.target.closest('a, button, input, select, textarea')) return;
+      hostMsg('drag');
+    });
+    document.addEventListener('dblclick', e => { if (e.target.closest && e.target.closest('.winbar') && !e.target.closest('button')) hostMsg('max'); });
+    // ידיות שינוי גודל בקצוות ובפינות (החלון בלי מסגרת מערכת)
+    const grips = [[1, 'left:0;top:8px;bottom:8px;width:4px;cursor:ew-resize'], [2, 'right:0;top:8px;bottom:8px;width:4px;cursor:ew-resize'],
+      [3, 'top:0;left:8px;right:8px;height:4px;cursor:ns-resize'], [6, 'bottom:0;left:8px;right:8px;height:4px;cursor:ns-resize'],
+      [4, 'top:0;left:0;width:8px;height:8px;cursor:nwse-resize'], [5, 'top:0;right:0;width:8px;height:8px;cursor:nesw-resize'],
+      [7, 'bottom:0;left:0;width:8px;height:8px;cursor:nesw-resize'], [8, 'bottom:0;right:0;width:8px;height:8px;cursor:nwse-resize']];
+    const addGrips = () => grips.forEach(g => { const d = document.createElement('div'); d.className = 'rgrip'; d.style.cssText = g[1]; d.addEventListener('mousedown', e => { if (e.button === 0) { e.preventDefault(); hostMsg('resize:' + g[0]); } }); document.body.appendChild(d); });
+    if (document.body) addGrips(); else addEventListener('DOMContentLoaded', addGrips);
+    try { window.chrome.webview.addEventListener('message', e => document.documentElement.classList.toggle('maxed', e.data === 'max')); } catch (e) { /* */ }
+    hostMsg('ready');
+  }
 
   /* ---------------- אירועים גלובליים ---------------- */
   document.addEventListener('click', e => {

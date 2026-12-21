@@ -1,8 +1,18 @@
 # בניית פורום אוצריא: האפליקציה + קובץ ההתקנה (Setup.exe)
 # דרישות: .NET Framework 4.x (מובנה ב-Windows), חבילת WebView2 מ-NuGet בתיקייה host\pkg\wv2
+# שימוש: .\build.ps1 -Version 1.2.0   (המספר נקבע תמיד על ידי בעל הפרויקט; בלי -Version נבנית הגרסה שכבר רשומה ב-host\version.cs)
+param([string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
+if ($Version) {
+  if ($Version -notmatch '^\d+\.\d+(\.\d+){0,2}$') { throw 'מספר גרסה לא תקין. דוגמה: 1.2.0' }
+  $vf = Join-Path $root 'host\version.cs'
+  $txt = [IO.File]::ReadAllText($vf)
+  $txt = [regex]::Replace($txt, '(const string Version = ")[^"]*(")', ('${1}' + $Version + '${2}'))
+  [IO.File]::WriteAllText($vf, $txt, (New-Object Text.UTF8Encoding $false))
+  Write-Host "גרסה: $Version"
+}
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wv  = "host\pkg\wv2"
 $ico = "build\icon.ico"
