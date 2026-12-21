@@ -81,6 +81,7 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
     undo: '<path d="M3 7v6h6M3 13a9 9 0 1 0 3-7"/>',
     pencil: '<path d="M12 20h9M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
@@ -356,7 +357,7 @@
     l.innerHTML = `<div class="scrim" data-act="close"></div><div class="dialog ${cls}" role="dialog" aria-modal="true"><button class="iconbtn dclose" data-act="close" aria-label="סגור">${ico('x')}</button>${html}</div>`;
     const f = $('input,textarea,select', l); if (f) setTimeout(() => f.focus(), 30);
   }
-  const closeModal = () => { const l = $('#layer'); if (l) l.innerHTML = ''; };
+  const closeModal = () => { const l = $('#layer'); if (l) l.innerHTML = ''; if (S._upd === 'ask') { S._upd = ''; hostMsg('upd:no'); } }; // סגירת חלון העדכון בלי לבחור = "אחר כך"
   // חלונית צפה: מיקום קבוע ביחס לחלון (fixed), כך שלעולם לא מאריכה את הדף ולא גוררת גלילה. גובהה מוגבל וגולל בפנים.
   // המיקום מחושב מחדש בכל פעם שהתוכן משתנה (למשל "טוען…" שמוחלף ברשימה ארוכה).
   function placePop(p, anchor) {
@@ -1812,6 +1813,8 @@
         const d = String(e.data || '');
         if (d === 'max' || d === 'normal') document.documentElement.classList.toggle('maxed', d === 'max');
         else if (d.startsWith('cfg:')) { const a = d.slice(4).split(','); HCFG.notify = a[0] === '1'; HCFG.autostart = a[1] === '1'; HCFG.tray = a[2] === '1'; syncHostSettings(); }
+        else if (d.startsWith('upd:ask:')) { const p = d.slice(8).split('|'); updateDialog(p[0], p[1] || ''); }
+        else if (d.startsWith('upd:')) updateStatus(d);
         else if (d === 'uiupdated') { // הממשק עודכן ברקע: לא קוטעים, מציעים לרענן
           const el = document.createElement('div'); el.className = 'toast ok'; el.style.cursor = 'pointer'; el.textContent = 'עודכן הממשק. לחץ כאן לרענון, או שייטען בפעם הבאה שתפתח את התוכנה.';
           el.onclick = () => location.reload(); $('#toasts').appendChild(el); setTimeout(() => el.remove(), 30000);
@@ -1967,6 +1970,8 @@
       else if (act === 'edhelp') edHelp();
       else if (act === 'opencomp') openComposer();
       else if (act === 'postmenu') { e.stopPropagation(); if ($('#pop')) closePop(); else postMenu(el); }
+      else if (act === 'updyes') { S._upd = 'go'; hostMsg('upd:yes'); const b = $('#updBtns'); if (b) b.hidden = true; const m = $('#updMsg'); if (m) m.textContent = 'מוריד את העדכון…'; const br = $('#updBar'); if (br) br.hidden = false; }
+      else if (act === 'updno') closeModal();
       else if (act === 'postedit') editPost(el.dataset.pid, el.dataset.idx);
       else if (act === 'postdel') { closePop(); deletePost(el.dataset.pid, el.dataset.idx, false); }
       else if (act === 'postrestore') { closePop(); deletePost(el.dataset.pid, el.dataset.idx, true); }
@@ -2090,6 +2095,22 @@
       const t = r.teaser, who = t && t.user ? dec(t.user.displayname || t.user.username || '') : '';
       notifyQueue(NLABEL.chat + (who && NCFG.preview ? ' מאת ' + who : ''), t && NCFG.preview ? strip(t.content || '') : '', '/chats/' + r.roomId);
     });
+  }
+  // חלון "יצאה גרסה חדשה": המארח שולח upd:ask / upd:prog / upd:install / upd:err, והתשובות חוזרות ב-upd:ack / upd:yes / upd:no
+  function updateDialog(latest, current) {
+    modal(`<div class="updlg"><div class="updic">${ico('refresh')}</div><h2 class="vilna">יצאה גרסה חדשה</h2>
+      <p>פורום אוצריא <b dir="ltr">${esc(latest)}</b> מוכן להתקנה. הגרסה שלך: <span dir="ltr">${esc(current)}</span>.</p>
+      <p class="muted" id="updMsg">התוכנה תיסגר לרגע ותיפתח מחדש בגרסה החדשה.</p>
+      <div class="upl-bar" id="updBar" hidden><i></i></div>
+      <div class="row" id="updBtns"><button class="btn btn-primary" type="button" data-act="updyes">עדכן עכשיו</button><button class="btn" type="button" data-act="updno">אחר כך</button></div></div>`, 'dlg-sm');
+    S._upd = 'ask'; // אחרי modal(): הוא עצמו סוגר חלון קודם
+    hostMsg('upd:ack');
+  }
+  function updateStatus(d) {
+    const msg = $('#updMsg'), bar = $('#updBar'), btns = $('#updBtns'); if (!msg) return;
+    if (d.startsWith('upd:prog:')) { const n = +d.slice(9) || 0; msg.textContent = 'מוריד את העדכון… ' + n + '%'; bar.hidden = false; $('i', bar).style.width = n + '%'; }
+    else if (d === 'upd:install') { msg.textContent = 'מתקין… התוכנה תיפתח מחדש בעוד רגע.'; bar.hidden = false; $('i', bar).style.width = '100%'; }
+    else if (d.startsWith('upd:err:')) { S._upd = ''; msg.textContent = 'ההורדה נכשלה: ' + d.slice(8); bar.hidden = true; btns.innerHTML = `<a class="btn btn-primary" data-ext href="https://github.com/yeuda-zaksh/otzaria-forum-app/releases/latest" target="_blank" rel="noopener">פתיחת דף ההורדה</a><button class="btn" type="button" data-act="close">סגירה</button>`; }
   }
   // חלון הגדרות התוכנה (התראות, הפעלה עם Windows, מגש מערכת)
   function hostSettings() {

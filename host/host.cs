@@ -400,6 +400,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     string[] p = msg.Substring(7).Split('\u001f');
                     ShowToast(p[0], p.Length > 1 ? p[1] : "", p.Length > 2 ? p[2] : "", false);
                 }
+                else if (msg == "upd:ack") { if (updAck != null) updAck.TrySetResult(true); }
+                else if (msg == "upd:yes" || msg == "upd:no") { if (updAnswer != null) updAnswer.TrySetResult(msg == "upd:yes" ? "yes" : "no"); }
                 else if (msg == "notifytest") ShowToast("פורום אוצריא", "כך תיראה התראה על הודעה או תגובה חדשה", "", true);
                 else if (msg != null && msg.StartsWith("badge:")) { int bn; if (int.TryParse(msg.Substring(6), out bn)) SetBadge(bn); }
                 else if (msg != null && msg.StartsWith("set:"))
@@ -610,11 +612,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 if (periodic || !asset.Success || latest <= current) return; // עדכון מלא (עם סגירה והתקנה) מוצע רק בהפעלה, לא באמצע העבודה
                 string url = asset.Groups[1].Value;
                 if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
-                DialogResult r = MessageBox.Show(
-                    "יצאה גרסה חדשה של פורום אוצריא: " + latest + " (הגרסה שלך: " + current + ").\r\n\r\nלעדכן עכשיו? האפליקציה תיסגר ותיפתח מחדש.",
-                    "עדכון זמין", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
-                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
-                if (r != DialogResult.Yes) return;
+                if (!await AskUpdateAsync(latest, current)) return;
                 await DownloadAndInstallAsync(url);
             }
             catch (Exception) { }
@@ -720,6 +718,34 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             catch (Exception) { return false; }
         }
 
+        // ---- חלון "עדכון זמין" בעיצוב התוכנה ----
+        // המארח שולח לממשק upd:ask:<חדשה>|<נוכחית>, הממשק מציג חלון ומשיב upd:ack (הוצג) ואז upd:yes או upd:no.
+        // אם הממשק לא אישר תוך 3 שניות (למשל לא נטען), נופלים לחלון Windows רגיל.
+        TaskCompletionSource<bool> updAck;
+        TaskCompletionSource<string> updAnswer;
+        bool updUi;
+        async Task<bool> AskUpdateAsync(Version latest, Version current)
+        {
+            updUi = false;
+            updAck = new TaskCompletionSource<bool>(); updAnswer = new TaskCompletionSource<string>();
+            PostToPage("upd:ask:" + latest + "|" + current);
+            Task first = await Task.WhenAny(updAck.Task, Task.Delay(3000));
+            if (first == updAck.Task) { updUi = true; return (await updAnswer.Task) == "yes"; }
+            DialogResult r = MessageBox.Show(
+                "יצאה גרסה חדשה של פורום אוצריא: " + latest + " (הגרסה שלך: " + current + ").\r\n\r\nלעדכן עכשיו? האפליקציה תיסגר ותיפתח מחדש בגרסה החדשה.",
+                "עדכון זמין", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
+                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+            return r == DialogResult.Yes;
+        }
+        void UpdateFailed(string msg)
+        {
+            if (updUi) { PostToPage("upd:err:" + (msg ?? "").Replace("\r", " ").Replace("\n", " ")); return; }
+            if (MessageBox.Show("הורדת העדכון נכשלה:\r\n" + msg + "\r\n\r\nלפתוח את דף ההורדה בדפדפן?", "פורום אוצריא",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
+                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes)
+                OpenExternal("https://github.com/" + AppInfo.Repo + "/releases/latest");
+        }
+
         async Task DownloadAndInstallAsync(string url)
         {
             string title = Text;
@@ -728,23 +754,28 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             try
             {
                 Directory.CreateDirectory(dir);
-                Text = "מוריד עדכון...";
-                UseWaitCursor = true;
-                await Task.Run(() => { using (WebClient wc = NewClient()) { wc.DownloadFile(url, file); } });
+                if (!updUi) { Text = "מוריד עדכון..."; UseWaitCursor = true; }
+                int lastPct = -1;
+                using (WebClient wc = NewClient())
+                {
+                    wc.DownloadProgressChanged += delegate (object s2, DownloadProgressChangedEventArgs e2)
+                    {
+                        if (updUi && e2.ProgressPercentage != lastPct) { lastPct = e2.ProgressPercentage; PostToPage("upd:prog:" + lastPct); }
+                    };
+                    await wc.DownloadFileTaskAsync(new Uri(url), file);
+                }
                 if (new FileInfo(file).Length < 100 * 1024) throw new IOException("הקובץ שהורד אינו תקין");
             }
             catch (Exception ex)
             {
                 UseWaitCursor = false; Text = title;
-                if (MessageBox.Show("הורדת העדכון נכשלה:\r\n" + ex.Message + "\r\n\r\nלפתוח את דף ההורדה בדפדפן?", "פורום אוצריא",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
-                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes)
-                    OpenExternal("https://github.com/" + AppInfo.Repo + "/releases/latest");
+                UpdateFailed(ex.Message);
                 return;
             }
             UseWaitCursor = false;
             try
             {
+                PostToPage("upd:install");
                 var psi = new ProcessStartInfo(file, "/update");
                 psi.UseShellExecute = true;
                 Process.Start(psi);
@@ -752,8 +783,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             catch (Exception ex)
             {
                 Text = title;
-                MessageBox.Show("לא ניתן להפעיל את העדכון:\r\n" + ex.Message, "פורום אוצריא", MessageBoxButtons.OK, MessageBoxIcon.Error,
-                    MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                UpdateFailed("לא ניתן להפעיל את העדכון: " + ex.Message);
                 return;
             }
             Quit(); // ההתקנה השקטה תתקין ותפתח את האפליקציה מחדש
