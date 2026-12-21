@@ -620,9 +620,8 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 .vote .pact { background: transparent; padding: 6px 8px; }
 .vote .vnum { border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 2px; border-radius: 8px; cursor: pointer; }
 .vote .vnum:hover { background: rgba(0, 0, 0, .07); text-decoration: underline; }
-.voter { display: flex; align-items: center; gap: 8px; }
-.voter span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.voter .ic { width: 15px; height: 15px; opacity: .6; }
+.voters { max-width: 280px; max-height: 220px; overflow-y: auto; line-height: 1.6; font-size: 14px; }
+.voters b { font-weight: 700; }
 .vote .pact[disabled] { opacity: .4; cursor: not-allowed; }
 .vote .pact.on { color: var(--pri); }
 .vote .pact.on.down { color: #b3261e; }

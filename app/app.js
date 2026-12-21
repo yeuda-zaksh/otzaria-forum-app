@@ -1418,10 +1418,13 @@
     popover(el, '<div class="pop-h">מי הצביע</div><div class="pop-b muted">טוען…</div>');
     try {
       const d = unwrap(await api(`/v3/posts/${el.dataset.pid}/voters`, { fresh: true }));
-      const rows = (list, icon) => (list || []).map(u => `<a class="pop-i voter" href="#/user/${enc(u.userslug || '')}">${avatar(u, 24)}<span>${T(u.displayname || u.username)}</span>${ico(icon)}</a>`).join('');
-      const up = d.showUpvotes === false ? '' : rows(d.upvoters, 'thumbup'), down = d.showDownvotes ? rows(d.downvoters, 'thumbdown') : '';
-      const hidden = d.showUpvotes === false ? '<div class="pop-b muted">רשימת המצביעים לא מוצגת בפורום.</div>' : '';
-      const body = up + down + hidden || '<div class="pop-b muted">אין הצבעות עדיין.</div>';
+      // שמות בלבד, בשורה אחת מופרדת בפסיקים (עובד טוב גם עם הרבה מצביעים)
+      const names = list => (list || []).map(u => T(u.displayname || u.username)).join(', ');
+      const up = d.showUpvotes === false ? '' : names(d.upvoters), down = d.showDownvotes ? names(d.downvoters) : '';
+      let body = '';
+      if (up) body += `<div class="pop-b voters"><b>לייק:</b> ${up}</div>`;
+      if (down) body += `<div class="pop-b voters"><b>דיסלייק:</b> ${down}</div>`;
+      if (!body) body = `<div class="pop-b muted">${d.showUpvotes === false ? 'רשימת המצביעים לא מוצגת בפורום.' : 'אין הצבעות עדיין.'}</div>`;
       const p = $('#pop'); if (p) p.innerHTML = `<div class="pop-h">מי הצביע</div>${body}`;
     } catch (e) { const p = $('#pop'); if (p) p.innerHTML = '<div class="pop-h">מי הצביע</div><div class="pop-b muted">לא ניתן לטעון כרגע.</div>'; }
   }
