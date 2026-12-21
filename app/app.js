@@ -1485,7 +1485,20 @@
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });
 
   /* ---------------- הפעלה ---------------- */
-  setInterval(() => { if (S.me && !document.hidden) { refreshUnreadTopics(); refreshChatUnread(); } }, 60000);
+  // רענון מוני "לא נקראו", הודעות והתראות: כל 15 שניות, וגם מיד כשחוזרים לחלון או עוברים מסך
+  async function refreshBell() {
+    if (!S.me) return;
+    try { const n = await api('/notifications', { fresh: true }); S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); } catch (e) { /* */ }
+  }
+  let badgeAt = 0;
+  function refreshBadges(force) {
+    if (!S.me || document.hidden || (!force && Date.now() - badgeAt < 4000)) return;
+    badgeAt = Date.now(); refreshUnreadTopics(); refreshChatUnread(); refreshBell();
+  }
+  setInterval(() => refreshBadges(true), 15000);
+  document.addEventListener('visibilitychange', () => refreshBadges());
+  window.addEventListener('focus', () => refreshBadges());
+  window.addEventListener('hashchange', () => setTimeout(() => refreshBadges(), 1500));
   async function init() {
     applyTheme(); applySide();
     document.body.innerHTML = '<div class="boot"><img src="' + LOGO + '" alt=""><div class="spin"></div></div>';
