@@ -287,6 +287,7 @@
     updateUserBox(); updateThemeBtn();
     $('#sbox').addEventListener('submit', e => { e.preventDefault(); const q = $('#q').value.trim(); if (q) { location.hash = '#/search?q=' + enc(q); } });
     $('#themeBtn').addEventListener('click', toggleTheme);
+    if (window.__addGrips) window.__addGrips();
   }
   function updateUserBox() {
     const b = $('#userbox'); if (!b) return;
@@ -402,7 +403,10 @@
   }
   async function logout() {
     try { await fetch(BASE + '/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': S.csrf, Accept: 'application/json' } }); } catch (e) { /* */ }
-    cache.clear(); S.unread = 0; await loadSession(); updateUserBox(); toast('התנתקת'); route();
+    cache.clear(); S.unread = 0; S.chatUnread = 0; S.unreadTopics = 0;
+    try { localStorage.removeItem('otz-notif'); } catch (e) { /* */ } // הגדרות ההתראות שייכות לחשבון שהתנתק
+    Object.assign(NCFG, { chat: 1, mention: 1, reply: 1, topic: 1, follow: 1, like: 0, other: 1, preview: 1 });
+    await loadSession(); updateUserBox(); toast('התנתקת'); route();
   }
   function needLogin(msg) { if (S.me) return false; loginDialog(msg); return true; }
 
@@ -412,7 +416,7 @@
       const d = await api('/notifications', { fresh: true });
       const list = d.notifications || [];
       S.unread = list.filter(x => !x.read).length; updateBell();
-      const body = list.length ? list.slice(0, 12).map(n => `<a class="pop-i ${n.read ? '' : 'new'}" href="${esc(n.path && n.path.startsWith('/forum/') ? n.path.replace('/forum/', '/forum/') : (n.path || '#'))}" target="_blank" rel="noopener"><span>${strip(n.bodyShort)}</span><small>${n.datetimeISO ? ago(Date.parse(n.datetimeISO)) : ''}</small></a>`).join('') : '<div class="pop-b muted">אין התראות חדשות.</div>';
+      const body = list.length ? list.slice(0, 12).map(n => `<a class="pop-i ${n.read ? '' : 'new'}" href="${esc(n.path && n.path.startsWith('/forum/') ? n.path.replace('/forum/', '/forum/') : (n.path || '#'))}" target="_blank" rel="noopener"><span>${esc(strip(n.bodyShort))}</span><small>${n.datetimeISO ? ago(Date.parse(n.datetimeISO)) : ''}</small></a>`).join('') : '<div class="pop-b muted">אין התראות חדשות.</div>';
       const p = $('#pop'); if (p) p.innerHTML = `<div class="pop-h">התראות</div>${body}`;
     } catch (e) { const p = $('#pop'); if (p) p.innerHTML = '<div class="pop-h">התראות</div><div class="pop-b muted">לא ניתן לטעון התראות כרגע.</div>'; }
   }
@@ -427,7 +431,8 @@
     const raw = location.hash || '#/';
     const [path, qs] = raw.slice(1).split('?');
     const q = new URLSearchParams(qs || '');
-    const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+    const safeDec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } }; // % שגוי בכתובת לא ישבור את הניווט
+    const parts = path.split('/').filter(Boolean).map(safeDec);
     setActiveNav();
     const view = $('#view'); if (!view) return;
     // מעבר בין שיחות: מחליפים רק את חלון השיחה, בלי לטעון מחדש את כל העמוד
@@ -1007,13 +1012,17 @@
   }
 
   /* ---------------- אחרי רינדור ---------------- */
-  function afterRender(a) {
+  function afterRender(a, b) {
     if (a === 'topic' && S._toEnd) { S._toEnd = false; S._focusIdx = null; scrollTo({ top: 1e7, behavior: 'instant' }); setTimeout(() => scrollTo({ top: 1e7, behavior: 'instant' }), 500); }
     if (a === 'topic' && S._focusIdx != null) {
       const el = $(`.post[data-idx="${S._focusIdx}"]`); S._focusIdx = null;
       if (el) { el.scrollIntoView({ block: 'start', behavior: 'instant' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
     }
     if (a === 'topic') { setTimeout(trackRead, 800); setTimeout(initTopicScroll, 400); tbarSync(); tdownSync(); }
+    // הטיימרים של הצ'אט מוגדרים כאן (ולא בזמן הטעינה), כדי שניווט באמצע טעינה לא ישאיר טיימר יתום
+    clearInterval(chatTimer);
+    if (a === 'chats') chatTimer = setInterval(() => pollChat(null), 15000);
+    if (a === 'chat') chatTimer = setInterval(() => pollChat(b), 10000);
     if (a === 'chat') {
       renderMsgs(false); initReceipts(b);
       const m = $('#msgs');
@@ -1117,7 +1126,9 @@
     if (needLogin('התחבר כדי לערוך.')) return;
     const tm = location.hash.match(/#\/topic\/(\d+)/), isOp = String(idx) === '0';
     try {
-      const raw = await (await fetch(`${API3}/posts/${pid}/raw`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })).json();
+      const rr = await fetch(`${API3}/posts/${pid}/raw`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      if (!rr.ok) throw new Error('אין הרשאה לערוך את ההודעה, או שאי אפשר לטעון אותה כרגע');
+      const raw = await rr.json();
       const content = typeof raw.response === 'string' ? raw.response : (raw.response && raw.response.content) || '';
       let td = null; if (isOp && tm) { try { td = await api(`/topic/${tm[1]}`, { fresh: true }); } catch (x) { /* */ } }
       const ty = td ? splitType(dec(td.titleRaw || td.title || '')) : ['', ''];
@@ -1221,7 +1232,7 @@
     const t = r.teaser, on = String(r.roomId) === String(activeId);
     const un = r.unread ? '<span class="dot ldot">' + (typeof r.unread === 'number' ? (r.unread > 9 ? '9+' : r.unread) : '') + '</span>' : '';
     return `<a class="crow ${on ? 'on' : ''} ${r.unread ? 'is-unread' : ''}" href="#/chat/${r.roomId}" data-q="${esc(dec(strip(roomTitle(r))).toLowerCase())}">${roomAvatar(r)}
-      <div class="crow-m"><b>${roomTitle(r)}</b><span>${t ? strip(t.content || '').slice(0, 70) : 'אין הודעות עדיין'}</span></div>
+      <div class="crow-m"><b>${roomTitle(r)}</b><span>${t ? esc(strip(t.content || '').slice(0, 70)) : 'אין הודעות עדיין'}</span></div>
       <div class="crow-s">${t ? `<small>${ago(t.timestamp)}</small>` : ''}${un}</div></a>`;
   }).join('');
   function chatShell(rooms, activeId, pane) {
@@ -1239,7 +1250,6 @@
     const d = await roomsApi();
     S.chatUnread = countUnreadRooms(d.rooms); updateChatDot();
     S._chat = null;
-    clearInterval(chatTimer); chatTimer = setInterval(() => pollChat(null), 15000);
     const pane = `<div class="cempty">${ico('chat')}<h3 class="vilna">הודעות פרטיות</h3><p class="muted">בחר שיחה מהרשימה כדי לקרוא ולכתוב.</p></div>`;
     return { html: chatShell(d.rooms || [], null, pane), title: 'הודעות' };
   }
@@ -1379,8 +1389,6 @@
     const wasUnread = (S._rooms || []).some(r => String(r.roomId) === String(id) && r.unread);
     const [d, rl] = await Promise.all([roomApi(id), roomsApi().catch(() => ({ rooms: [] }))]);
     const { pane, name } = chatPane(id, d, wasUnread);
-    clearInterval(chatTimer);
-    chatTimer = setInterval(() => pollChat(id), 10000);
     return { html: chatShell(rl.rooms || [], id, pane), title: 'שיחה עם ' + dec(strip(name)) };
   }
   // בונה את חלון השיחה בלבד (בלי רשימת השיחות), כדי שמעבר בין שיחות לא יטען מחדש את כל העמוד
@@ -1486,11 +1494,18 @@
       if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; lb.innerHTML = roomRows(S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
       if (!id) return;
       const d = await roomApi(id); const c = S._chat; if (!c || c.id !== id || !$('#msgs')) return;
-      const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)), rs = c.msgs.map(reactSig).join(); mergeMsgs(d.messages || []);
+      const sig = m => m.messageId + '|' + (m.content || '') + '|' + (m.edited || 0) + '|' + reactSig(m);
+      const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)), rs = c.msgs.map(sig).join('\n'), srv = d.messages || [];
+      // הודעה שנמחקה אצל הצד השני: חסרה בתשובה אף שהיא בטווח הזמן שהשרת החזיר
+      if (srv.length) { const ids = new Set(srv.map(m => m.messageId)), minTs = Math.min(...srv.map(m => m.timestamp)); c.msgs = c.msgs.filter(m => !m.messageId || ids.has(m.messageId) || m.timestamp < minTs || String(m.messageId) === c.editing); }
+      mergeMsgs(srv);
       const fresh = c.msgs.filter(m => !had.has(m.messageId) && !isMine(m));
       if (fresh.length && !c.divTs) c.divTs = fresh[0].timestamp;
-      if (c.msgs.length !== n && !c.editing) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
-      else if (!c.editing && rs !== c.msgs.map(reactSig).join()) renderMsgs(true);
+      if (!c.editing) {
+        if (c.msgs.length > n) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
+        else if (c.msgs.length < n) { c.total = Math.max(0, c.total - (n - c.msgs.length)); renderMsgs(true); }
+        else if (rs !== c.msgs.map(sig).join('\n')) renderMsgs(true);
+      }
       initReceipts(id);
     } catch (e) { /* ננסה שוב */ }
   }
@@ -1543,7 +1558,7 @@
       if (chip) chip.remove();
     }
   }
-  function closeEmoji() { const p = $('#emojiPan'); if (p) p.hidden = true; }
+  function closeEmoji() { $$('.emoji-pan').forEach(p => { p.hidden = true; }); }
   async function sendChat(form) {
     const ta = $('#chatText', form), text = ta.value.trim(), btn = $('button[type=submit]', form);
     if (!text) return;
@@ -1560,7 +1575,7 @@
     uid = +uid; if (btn) btn.disabled = true;
     try {
       let room = null;
-      try { const d = await roomsApi(); room = (d.rooms || []).find(r => (r.users || []).length === 2 && r.users.some(u => u.uid === uid)); } catch (e) { /* ניצור חדשה */ }
+      try { const d = await roomsApi(); room = (d.rooms || []).find(r => { const o = (r.users || []).filter(u => !S.me || u.uid !== S.me.uid); return !r.groupChat && o.length === 1 && o[0].uid === uid; }); } catch (e) { /* ניצור חדשה */ }
       if (!room) { const r = await write('POST', '/chats', { uids: [uid] }); room = { roomId: r && (r.roomId || (r.room && r.room.roomId)) }; }
       if (!room.roomId) throw new Error('לא ניתן לפתוח שיחה עם המשתמש הזה.');
       location.hash = '#/chat/' + room.roomId;
@@ -1584,7 +1599,6 @@
     if (!/^otzaria\.org$|^127\.0\.0\.1$|^localhost$/.test(u.hostname) && u.host !== location.host) return null;
     if (!u.pathname.startsWith(BASE + '/') && u.pathname !== BASE) return null;
     if (u.pathname.startsWith(BASE + '/__app')) return null;
-    const p = decodeURIComponent(u.pathname.slice(BASE.length)).replace(/\/+$/, '');
     const raw = u.pathname.slice(BASE.length).replace(/\/+$/, '');
     let m;
     if (/^\/topic\//.test(raw)) return topicRoute(raw);
@@ -1791,7 +1805,8 @@
       [4, 'top:0;left:0;width:8px;height:8px;cursor:nwse-resize'], [5, 'top:0;right:0;width:8px;height:8px;cursor:nesw-resize'],
       [7, 'bottom:0;left:0;width:8px;height:8px;cursor:nesw-resize'], [8, 'bottom:0;right:0;width:8px;height:8px;cursor:nwse-resize']];
     const addGrips = () => grips.forEach(g => { const d = document.createElement('div'); d.className = 'rgrip'; d.style.cssText = g[1]; d.addEventListener('mousedown', e => { if (e.button === 0) { e.preventDefault(); hostMsg('resize:' + g[0]); } }); document.body.appendChild(d); });
-    if (document.body) addGrips(); else addEventListener('DOMContentLoaded', addGrips);
+    // init() מחליף את כל תוכן ה-body, ולכן הידיות מתווספות מחדש אחרי כל בנייה של המעטפת (ראו renderShell)
+    window.__addGrips = () => { if (!document.querySelector('.rgrip')) addGrips(); };
     try {
       window.chrome.webview.addEventListener('message', e => {
         const d = String(e.data || '');
@@ -1904,7 +1919,7 @@
   document.addEventListener('click', e => {
     const emo = e.target.closest('[data-emo]');
     if (emo) { const ta = edTa(emo) || $('#chatText'); if (ta) insertText(ta, emo.dataset.emo); return; }
-    if (!e.target.closest('#emojiPan') && !e.target.closest('[data-act=emoji]')) closeEmoji();
+    if (!e.target.closest('.emoji-pan') && !e.target.closest('[data-act=emoji]')) closeEmoji();
     if (!e.target.closest('.edwrap')) $$('.eddrop').forEach(x => { x.hidden = true; });
     const spb = e.target.closest('button.extended-markdown-spoiler');
     if (spb) { const tg = $(spb.dataset.bsTarget || ''); if (tg) { const on = tg.classList.toggle('show'); spb.setAttribute('aria-expanded', on); const ii = $('i', spb); if (ii) ii.className = on ? 'fa fa-eye-slash' : 'fa fa-eye'; } return; }
@@ -1938,7 +1953,7 @@
       else if (act === 'hostset') { e.preventDefault(); closePop(); hostSettings(); }
       else if (act === 'hosttest') { hostMsg('notifytest'); toast('נשלחה התראת בדיקה. לא רואה אותה? פתח את מרכז ההתראות של Windows (Win+N) ובדוק שמצב "נא לא להפריע" כבוי.'); }
       else if (act === 'chat') startChat(el.dataset.uid, el);
-      else if (act === 'emoji') { const p = $('#emojiPan'); if (p) p.hidden = !p.hidden; }
+      else if (act === 'emoji') { const fm0 = el.closest('form'), p = (fm0 && $('.emoji-pan', fm0)) || $('.emoji-pan'); const was = p && p.hidden; closeEmoji(); if (p && was) p.hidden = false; }
       else if (act === 'attach') { const f = el.closest('form'); const fi = $('.edfile:not([data-kind])', f) || $('#chatFile', f); if (fi) fi.click(); }
       else if (act === 'upimg') { const fi = $('.edfile[data-kind=img]', el.closest('form')); if (fi) fi.click(); }
       else if (act === 'drop') { const dd = $('.eddrop', el.parentElement); const was = dd.hidden; $$('.eddrop').forEach(x => { x.hidden = true; }); dd.hidden = !was; if (!dd.hidden) { const r = el.getBoundingClientRect(); dd.style.top = (r.bottom + 4) + 'px'; dd.style.left = Math.max(8, Math.min(r.left, innerWidth - 190)) + 'px'; } }
@@ -1970,7 +1985,7 @@
       else if (act === 'bookmark') doBookmark(el);
       else if (act === 'copylink') { closePop(); const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
       else if (act === 'quote') {
-        const ta = $('#replyText'); if (!ta) { needLogin('התחבר כדי להגיב.'); return; }
+        const ta = $('#replyText'); if (!ta) { if (!needLogin('התחבר כדי להגיב.')) toast('אי אפשר להגיב בנושא הזה', 'err'); return; }
         const f = $('#replyForm'); f.dataset.toPid = el.dataset.pid; $('#replyTo').textContent = '· בתגובה ל-' + el.dataset.user;
         openComposer((ta.value ? ta.value + '\n' : '') + `@${el.dataset.slug || el.dataset.user} `); // תיוג אמיתי: לפי ה-slug של המשתמש
       }
@@ -1998,7 +2013,7 @@
     else if (e.target.dataset && e.target.dataset.sform) { e.preventDefault(); saveSettingsForm(e.target); }
     else if (e.target.classList && e.target.classList.contains('usearch')) { e.preventDefault(); location.hash = usersHash(e.target.q.value.trim(), e.target.dataset.sort || '', 1); }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); sendChat(e.target.form); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); const sb = $('button[type=submit]', e.target.form); if (!sb || !sb.disabled) sendChat(e.target.form); } });
   window.addEventListener('scroll', e => { if ($('#pop') && e.target === document) closePop(); }, { passive: true, capture: true }); // גלילת הדף סוגרת חלונית צפה (היא קבועה ביחס לחלון)
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });

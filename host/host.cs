@@ -603,7 +603,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 if (ui != null && ui > shown) shown = ui;
                 if (latest <= shown) return;
                 // עדכון ממשק בלבד: קובץ קטן שמחליף את תיקיית הממשק בלי להתקין ובלי לסגור (כל עוד אינו דורש גרסת מעטפת חדשה יותר)
-                if (uiAsset.Success && uiAsset.Groups[1].Value.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase))
+                if (uiAsset.Success && uiSkipVersion != latest.ToString() && uiAsset.Groups[1].Value.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase))
                 {
                     if (await TryUiUpdateAsync(uiAsset.Groups[1].Value, latest, current)) return;
                 }
@@ -666,6 +666,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             try { foreach (string d in Directory.GetDirectories(UiRoot)) if (!string.Equals(Path.GetFileName(d), keep, StringComparison.OrdinalIgnoreCase)) { try { Directory.Delete(d, true); } catch (Exception) { } } }
             catch (Exception) { }
         }
+        // גרסת ממשק שהורדה ונדחתה (למשל דורשת מעטפת חדשה): לא מורידים אותה שוב בכל בדיקה תקופתית באותה הפעלה
+        string uiSkipVersion;
         async Task<bool> TryUiUpdateAsync(string url, Version latest, Version exe)
         {
             try
@@ -706,7 +708,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     }
                     catch (Exception) { return false; }
                 });
-                if (!ok) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch (Exception) { } return false; }
+                if (!ok) { uiSkipVersion = ver; try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch (Exception) { } return false; }
                 appDir = dir;
                 CleanOldUi(ver);
                 // חלון מוסתר: טוענים מחדש מיד. חלון פתוח: לא קוטעים את המשתמש, מודיעים לו (או שייטען בפעם הבאה)
