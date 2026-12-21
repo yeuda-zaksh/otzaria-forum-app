@@ -434,7 +434,8 @@
       else if (a === 'new') ({ html, title } = await vNew(q.get('cid')));
       else ({ html, title } = { html: errorView({ status: 404 }), title: 'לא נמצא' });
       if (token !== navToken) return;
-      view.innerHTML = html;
+      // תמונות (אימוג'י ועוד) שהפורום מחזיר עם כתובת מוחלטת של otzaria.org: הופכים ליחסית כדי שייטענו גם מ-origin אחר
+      view.innerHTML = String(html).replace(/(src|srcset)="https?:\/\/otzaria\.org\//g, '$1="/');
       document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
       afterRender(a, b);
     } catch (e) {
@@ -783,7 +784,7 @@
       if (tab === 'topics') { const t = await api(`/user/${enc(slug)}/topics`); list = topicList(t.topics); }
       else {
         const p = await api(`/user/${enc(slug)}/posts`);
-        list = (p.posts || []).length ? `<div class="tlist">${p.posts.map(x => `<article class="trow"><div class="trow-main"><h3 class="trow-title"><a href="${x.topic ? topicHref(x.topic) : '#'}">${T(x.topic ? x.topic.title : '')}</a></h3><div class="prose small" dir="auto">${x.content}</div><div class="trow-sub">${ago(x.timestamp)}</div></div></article>`).join('')}</div>` : emptyState('עדיין אין הודעות', '');
+        list = (p.posts || []).length ? `<div class="tlist">${p.posts.map(x => `<article class="trow"><div class="trow-main"><h3 class="trow-title"><a href="${x.pid ? BASE + '/post/' + x.pid : x.topic ? topicHref(x.topic) : '#'}">${T(x.topic ? x.topic.title : '')}</a></h3><div class="prose small" dir="auto">${x.content}</div><div class="trow-sub"><a href="${x.pid ? BASE + '/post/' + x.pid : '#'}">${ago(x.timestamp)}</a></div></div></article>`).join('')}</div>` : emptyState('עדיין אין הודעות', '');
       }
     } catch (e) { list = errorView(e); }
     const html = `<div class="wrap narrow">
@@ -806,7 +807,7 @@
     try {
       const d = await api(`/search?term=${enc(q)}&in=titlesposts&showAs=posts${page > 1 ? '&page=' + page : ''}`);
       const posts = d.posts || [];
-      const html = posts.length ? `<div class="tlist">${posts.map(p => `<article class="trow"><a class="trow-av" href="${userHref(p.user || {})}">${avatar(p.user, 44)}</a><div class="trow-main"><h3 class="trow-title"><a href="${p.topic ? topicHref(p.topic) : '#'}">${T(p.topic && p.topic.title)}</a></h3><div class="prose small" dir="auto">${p.content}</div><div class="trow-sub">${T(p.user && (p.user.displayname || p.user.username))} · ${ago(p.timestamp)}</div></div></article>`).join('')}</div>` : emptyState('לא נמצאו תוצאות', 'נסה מילות חיפוש אחרות.');
+      const html = posts.length ? `<div class="tlist">${posts.map(p => `<article class="trow"><a class="trow-av" href="${userHref(p.user || {})}">${avatar(p.user, 44)}</a><div class="trow-main"><h3 class="trow-title"><a href="${p.pid ? BASE + '/post/' + p.pid : p.topic ? topicHref(p.topic) : '#'}">${T(p.topic && p.topic.title)}</a></h3><div class="prose small" dir="auto">${p.content}</div><div class="trow-sub">${T(p.user && (p.user.displayname || p.user.username))} · ${ago(p.timestamp)}</div></div></article>`).join('')}</div>` : emptyState('לא נמצאו תוצאות', 'נסה מילות חיפוש אחרות.');
       return { html: `<div class="wrap">${head}${html}${pager(d.pagination, '#/search?q=' + enc(q))}</div>`, title: 'חיפוש: ' + q };
     } catch (e) { return { html: `<div class="wrap narrow">${head}${errorView(e)}</div>`, title: 'חיפוש' }; }
   }
