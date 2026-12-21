@@ -595,3 +595,21 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 .eddrop { z-index: 60; }
 .edbar { overflow-y: visible; }
 .eddrop { position: fixed; inset-inline-start: auto; }
+
+/* ---------- סימון נקרא / לא נקרא בצ'אט ---------- */
+.crow:not(.is-unread):not(.on) .crow-m b { font-weight: 500; }
+.crow.is-unread .crow-m span { color: var(--ink); font-weight: 700; }
+.crow.is-unread { box-shadow: inset 3px 0 0 var(--pri); }
+[dir="rtl"] .crow.is-unread, html[dir="rtl"] .crow.is-unread { box-shadow: inset -3px 0 0 var(--pri); }
+.crow-s .ldot { width: 12px; height: 12px; min-width: 12px; padding: 0; font-size: 0; border-radius: 50%; background: var(--pri); }
+.newdiv { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 10px 0; color: var(--pri); font-size: 12.5px; font-weight: 700; }
+.newdiv::before, .newdiv::after { content: ""; flex: 1; height: 1px; background: var(--pri); opacity: .45; }
+
+/* ---------- אישורי קריאה בצ'אט ---------- */
+.bub small { display: flex; align-items: center; gap: 6px; }
+.msg.mine .bub small { justify-content: flex-end; }
+.rcpt { display: inline-flex; align-items: center; gap: 3px; opacity: .75; }
+.rcpt .ic { width: 15px; height: 15px; stroke-width: 2.4; }
+.rcpt i { font-style: normal; font-size: 11px; }
+.rcpt.read, .rcpt.partial { opacity: 1; color: #1d6fdc; }
+.msg.mine .bub .rcpt.read, .msg.mine .bub .rcpt.partial { color: #0b5cbf; }

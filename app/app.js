@@ -59,6 +59,8 @@
     heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
     pin: '<path d="M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    tick: '<path d="m5 12.5 4.500 4.500L19 7.500"/>',
+    tick2: '<path d="m1.500 12.500 4.500 4.500L15 8M9 16l1 1L21 7.500"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
     tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M22 21a7 7 0 0 0-4-6.3"/>',
@@ -377,6 +379,10 @@
     const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
     setActiveNav();
     const view = $('#view'); if (!view) return;
+    // מעבר בין שיחות: מחליפים רק את חלון השיחה, בלי לטעון מחדש את כל העמוד
+    const cm = raw.match(/^#\/chats?(?:\/(\d+))?\/?$/);
+    if (S.me && cm && $('.chatapp') && await chatSwap(cm[1] || null, token)) return;
+    if (token !== navToken) return;
     view.innerHTML = skeleton();
     scrollTo(0, 0);
     try {
@@ -772,7 +778,7 @@
     }
     if (a === 'topic') setTimeout(trackRead, 800);
     if (a === 'chat') {
-      renderMsgs(false);
+      renderMsgs(false); initReceipts(b);
       const m = $('#msgs');
       // גלילה לראש השיחה טוענת אוטומטית הודעות ישנות יותר
       m.addEventListener('scroll', () => { if (m.scrollTop < 120) loadOlder(); }, { passive: true });
@@ -878,6 +884,12 @@
     'שונות': '📚 📖 📜 📝 📎 📌 📁 💡 🔍 🔔 🕯️ 🕎 ✡️ 🍎 🍯 🍷 🍞 ☕ 🎉 🎁 🎶 🌹 🌳 ☀️ 🌙 ⏰ 📞 💻 📱 🚀 🏠 ➕ ➖ ➡️ ⬅️'
   };
   const needChat = () => ({ html: `<div class="wrap narrow">${pageHead('הודעות', '')}<div class="card gate"><p>כדי לשלוח ולקבל הודעות פרטיות צריך להתחבר.</p><button class="btn btn-primary" data-act="login">התחברות</button></div></div>`, title: 'הודעות' });
+  // זיכרון מקומי של ההודעה האחרונה שנראתה בכל שיחה, לסימון "הודעות חדשות"
+  const chatSeen = {
+    get(id) { try { return (JSON.parse(localStorage.getItem('otz-chatseen')) || {})[id] || 0; } catch (e) { return 0; } },
+    set(id, ts) { try { const o = JSON.parse(localStorage.getItem('otz-chatseen')) || {}; if ((o[id] || 0) < ts) { o[id] = ts; localStorage.setItem('otz-chatseen', JSON.stringify(o)); } } catch (e) { /* */ } }
+  };
+  const isMine = m => !!S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
   const roomRows = (rooms, activeId) => rooms.map(r => {
     const t = r.teaser, on = String(r.roomId) === String(activeId);
     const un = r.unread ? '<span class="dot ldot">' + (typeof r.unread === 'number' ? (r.unread > 9 ? '9+' : r.unread) : '') + '</span>' : '';
@@ -907,13 +919,58 @@
   const msgHtml = m => {
     const mine = S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
     const u = m.fromUser || m.user || {};
-    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.timestamp ? ago(m.timestamp) : ''}</small></div></div>`;
+    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}</small></div></div>`;
   };
+  /* ---- אישורי קריאה (תוסף chatReadReceipts של הפורום): ✓ נשלח, ✓✓ נקרא ---- */
+  async function loadReadState(id) {
+    try {
+      const r = await sio.emit('plugins.chatReadReceipts.getRoomReadState', { roomId: +id });
+      const c = S._chat; if (!c || String(c.id) !== String(id) || !r) return;
+      const by = {}; (r.users || []).forEach(u => { by[u.uid] = { ts: parseInt(u.timestamp, 10) || 0, name: u.username }; });
+      c.rr = { by, count: r.participantCount || 0 };
+      updateReceipts();
+    } catch (e) { /* אין תוסף או אין חיבור: נשאר ✓ */ }
+  }
+  function receiptFor(ts) {
+    const rr = S._chat && S._chat.rr; if (!rr) return null;
+    const others = Object.keys(rr.by).filter(u => +u !== (S.me && S.me.uid)).map(u => rr.by[u]);
+    const total = Math.max(others.length, (rr.count || 0) - 1), seen = others.filter(o => o.ts >= ts), names = seen.map(o => dec(o.name)).join(', ');
+    if (total <= 1) return seen.length ? { cls: 'read', icon: 'tick2', title: 'נקרא' + (names ? ' על ידי ' + names : '') } : { cls: 'sent', icon: 'tick', title: 'נשלח' };
+    if (!seen.length) return { cls: 'sent', icon: 'tick', title: 'נשלח' };
+    if (seen.length >= total) return { cls: 'read', icon: 'tick2', title: 'נקרא על ידי כולם' };
+    return { cls: 'partial', icon: 'eye', label: seen.length + '/' + total, title: 'נקרא על ידי ' + names };
+  }
+  function updateReceipts() {
+    $$('#msgs .rcpt').forEach(el => {
+      const r = receiptFor(+el.dataset.ts); if (!r) return;
+      el.className = 'rcpt ' + r.cls; el.title = r.title; el.innerHTML = ico(r.icon) + (r.label ? '<i>' + r.label + '</i>' : '');
+    });
+  }
+  // מדווח לפורום שראינו את השיחה (כמו שהפורום עצמו עושה כשהשיחה פתוחה ונראית)
+  async function markSeen(id) {
+    const c = S._chat; if (!c || String(c.id) !== String(id) || document.hidden) return;
+    const last = c.msgs[c.msgs.length - 1]; if (!last || !last.messageId || (c.seenMid || 0) >= last.messageId) return;
+    c.seenMid = last.messageId;
+    try { await sio.emit('plugins.chatReadReceipts.markSeen', { roomId: +id, mid: last.messageId, timestamp: last.timestamp }); } catch (e) { /* לא קריטי */ }
+  }
+  function initReceipts(id) { loadReadState(id); markSeen(id); }
   const emojiPanel = () => `<div class="emoji-pan" id="emojiPan" hidden>${Object.keys(EMOJI).map(k => `<div class="eh">${k}</div><div class="eg">${EMOJI[k].split(' ').map(x => `<button type="button" data-emo="${x}">${x}</button>`).join('')}</div>`).join('')}</div>`;
   async function vChat(id) {
     if (!S.me) return needChat();
+    const wasUnread = (S._rooms || []).some(r => String(r.roomId) === String(id) && r.unread);
     const [d, rl] = await Promise.all([roomApi(id), roomsApi().catch(() => ({ rooms: [] }))]);
+    const { pane, name } = chatPane(id, d, wasUnread);
+    clearInterval(chatTimer);
+    chatTimer = setInterval(() => pollChat(id), 10000);
+    return { html: chatShell(rl.rooms || [], id, pane), title: 'שיחה עם ' + dec(strip(name)) };
+  }
+  // בונה את חלון השיחה בלבד (בלי רשימת השיחות), כדי שמעבר בין שיחות לא יטען מחדש את כל העמוד
+  function chatPane(id, d, wasUnread) {
     const msgs = d.messages || [];
+    // איפה לשים את הקו "הודעות חדשות": לפני ההודעה הראשונה של האחר שלא נראתה
+    let divTs = 0; const seen = chatSeen.get(id);
+    if (seen) { const f = msgs.find(m => m.timestamp > seen && !isMine(m)); if (f) divTs = f.timestamp; }
+    else if (wasUnread) { let i = msgs.length; while (i > 0 && !isMine(msgs[i - 1])) i--; if (msgs[i]) divTs = msgs[i].timestamp; }
     const name = roomTitle(d);
     const sub = d.groupChat || (d.users || []).length > 2 ? `${fmt(d.userCount || (d.users || []).length)} משתתפים` : '';
     const canReply = d.canReply !== false;
@@ -935,17 +992,52 @@
           ${emojiPanel()}
         </form>` : '<div class="card gate">אין אפשרות להשיב בשיחה הזו.</div>'}
       </div>`;
-    S._chat = { id, msgs: msgs.slice(), total: d.messageCount || msgs.length };
-    clearInterval(chatTimer);
-    chatTimer = setInterval(() => pollChat(id), 10000);
-    return { html: chatShell(rl.rooms || [], id, pane), title: 'שיחה עם ' + dec(strip(name)) };
+    S._chat = { id, msgs: msgs.slice(), total: d.messageCount || msgs.length, divTs, first: true };
+    return { pane, name };
+  }
+  const chatEmptyPane = () => `<div class="cempty">${ico('chat')}<h3 class="vilna">הודעות פרטיות</h3><p class="muted">בחר שיחה מהרשימה כדי לקרוא ולכתוב.</p></div>`;
+  // מעבר בין שיחות בתוך עמוד ההודעות: מחליף רק את החלון הימני. מחזיר false אם צריך רינדור מלא
+  async function chatSwap(id, token) {
+    const app = $('.chatapp'), pane = app && $('.cpane', app); if (!pane) return false;
+    try {
+      let html, title = 'הודעות';
+      if (id) {
+        const wasUnread = (S._rooms || []).some(r => String(r.roomId) === String(id) && r.unread);
+        const d = await roomApi(id);
+        if (token !== navToken) return true;
+        const p = chatPane(id, d, wasUnread); html = p.pane; title = 'שיחה עם ' + dec(strip(p.name));
+      } else { S._chat = null; html = chatEmptyPane(); }
+      pane.innerHTML = html;
+      app.classList.toggle('has-chat', !!id); S._activeRoom = id || null;
+      $$('#clistB .crow').forEach(r => {
+        const on = id && r.getAttribute('href') === '#/chat/' + id; r.classList.toggle('on', !!on);
+        if (on) { r.classList.remove('is-unread'); const dt = $('.ldot', r); if (dt) dt.remove(); }
+      });
+      document.title = title + ' | פורום אוצריא';
+      if (id) {
+        renderMsgs(false); initReceipts(id);
+        const m = $('#msgs'); m.addEventListener('scroll', () => { if (m.scrollTop < 120) loadOlder(); }, { passive: true });
+        const t = $('#chatText'); if (t && innerWidth > 820) t.focus();
+        chatTimer = setInterval(() => pollChat(id), 10000);
+      } else chatTimer = setInterval(() => pollChat(null), 15000);
+      refreshChatUnread();
+      return true;
+    } catch (e) { return false; }
   }
   function renderMsgs(keepScroll) {
     const el = $('#msgs'), c = S._chat; if (!el || !c) return;
     const prevH = el.scrollHeight, prevT = el.scrollTop;
     const more = c.total > c.msgs.length ? '<div class="older muted">טוען הודעות קודמות…</div>' : '';
-    el.innerHTML = more + (c.msgs.map(msgHtml).join('') || '<p class="muted center">אין הודעות עדיין. כתוב משהו ראשון.</p>');
-    if (keepScroll) el.scrollTop = prevT + (el.scrollHeight - prevH); else el.scrollTop = el.scrollHeight;
+    let placed = false;
+    const body = c.msgs.map(m => { const dv = c.divTs && !placed && m.timestamp >= c.divTs && !isMine(m) ? (placed = true, '<div class="newdiv" id="newdiv"><span>הודעות חדשות</span></div>') : ''; return dv + msgHtml(m); }).join('');
+    el.innerHTML = more + (body || '<p class="muted center">אין הודעות עדיין. כתוב משהו ראשון.</p>');
+    const last = c.msgs[c.msgs.length - 1]; if (last) chatSeen.set(c.id, last.timestamp);
+    const nd = $('#newdiv');
+    if (keepScroll) el.scrollTop = prevT + (el.scrollHeight - prevH);
+    else if (c.first && nd) el.scrollTop = Math.max(0, nd.offsetTop - el.offsetTop - 60);
+    else el.scrollTop = el.scrollHeight;
+    c.first = false;
+    updateReceipts();
   }
   function mergeMsgs(list) {
     const c = S._chat, map = new Map(c.msgs.map(m => [m.messageId, m]));
@@ -973,8 +1065,11 @@
       if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; lb.innerHTML = roomRows(S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
       if (!id) return;
       const d = await roomApi(id); const c = S._chat; if (!c || c.id !== id || !$('#msgs')) return;
-      const n = c.msgs.length; mergeMsgs(d.messages || []);
+      const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)); mergeMsgs(d.messages || []);
+      const fresh = c.msgs.filter(m => !had.has(m.messageId) && !isMine(m));
+      if (fresh.length && !c.divTs) c.divTs = fresh[0].timestamp;
       if (c.msgs.length !== n) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
+      initReceipts(id);
     } catch (e) { /* ננסה שוב */ }
   }
   function filterRooms(q) {
