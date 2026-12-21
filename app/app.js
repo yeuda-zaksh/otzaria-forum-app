@@ -2020,6 +2020,47 @@
   });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); const sb = $('button[type=submit]', e.target.form); if (!sb || !sb.disabled) sendChat(e.target.form); } });
   window.addEventListener('scroll', e => { if ($('#pop') && e.target === document) closePop(); }, { passive: true, capture: true }); // גלילת הדף סוגרת חלונית צפה (היא קבועה ביחס לחלון)
+  // ציטוט קטע מסומן: מופיע כפתור צף ליד הטקסט המסומן בפוסטים ובצ'אטים
+  let qBtn = null, qTimer = 0, qSel = null;
+  function hideQuote() { if (qBtn) qBtn.hidden = true; qSel = null; }
+  function checkQuoteSel() {
+    const sel = window.getSelection(), txt = sel ? sel.toString().trim() : '';
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !txt) { hideQuote(); return; }
+    const range = sel.getRangeAt(0), anc = range.commonAncestorContainer, host = (anc.nodeType === 1 ? anc : anc.parentElement);
+    const prose = host && host.closest ? host.closest('.post .prose, .msg .prose') : null;
+    if (!prose) { hideQuote(); return; }
+    const post = prose.closest('.post'), msg = prose.closest('.msg');
+    qSel = { txt, post, msg };
+    if (!qBtn) {
+      qBtn = document.createElement('button'); qBtn.type = 'button'; qBtn.className = 'qbtn'; qBtn.innerHTML = ico('quote') + '<span>ציטוט</span>';
+      qBtn.addEventListener('mousedown', ev => ev.preventDefault()); // לא לאבד את הסימון
+      qBtn.addEventListener('click', doQuoteSel);
+      document.body.appendChild(qBtn);
+    }
+    qBtn.hidden = false;
+    const r = range.getBoundingClientRect(), w = qBtn.offsetWidth || 80, h = qBtn.offsetHeight || 34;
+    let top = r.top - h - 8; if (top < 8) top = r.bottom + 8;
+    let left = r.left + r.width / 2 - w / 2; left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    qBtn.style.top = top + 'px'; qBtn.style.left = left + 'px';
+  }
+  function doQuoteSel() {
+    if (!qSel) return;
+    const { txt, post, msg } = qSel, quoted = txt.split(/\r?\n/).map(l => '> ' + l).join('\n') + '\n\n';
+    hideQuote();
+    if (post) {
+      const ta = $('#replyText'); if (!ta) { if (!needLogin('התחבר כדי להגיב.')) toast('אי אפשר להגיב בנושא הזה', 'err'); return; }
+      const qb = $('[data-act=quote]', post), pid = post.dataset.pid, user = qb ? qb.dataset.user : '', slug = qb ? (qb.dataset.slug || user) : '';
+      const f = $('#replyForm'); f.dataset.toPid = pid; $('#replyTo').textContent = '· בתגובה ל-' + user;
+      openComposer((ta.value ? ta.value + '\n\n' : '') + (slug ? '@' + slug + ' [כתב](' + BASE + '/post/' + pid + '):\n' : '') + quoted);
+      const t = $('#replyText'); setTimeout(() => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 300);
+    } else if (msg) {
+      const t = $('#chatText'); if (!t) { toast('אי אפשר להגיב בשיחה הזו', 'err'); return; }
+      t.value = (t.value ? t.value + '\n' : '') + quoted; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    }
+    const s = window.getSelection(); if (s) s.removeAllRanges();
+  }
+  document.addEventListener('selectionchange', () => { clearTimeout(qTimer); qTimer = setTimeout(checkQuoteSel, 180); });
+  window.addEventListener('scroll', () => { if (qBtn && !qBtn.hidden) hideQuote(); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });
 
