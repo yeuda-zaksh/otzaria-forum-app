@@ -652,6 +652,13 @@ html.host .side-top { -webkit-app-region: no-drag; }
 .macts button { border: 0; background: transparent; color: inherit; padding: 2px 4px; border-radius: 6px; cursor: pointer; display: inline-grid; place-items: center; }
 .macts button:hover { background: rgba(255, 255, 255, .25); }
 .macts .ic { width: 14px; height: 14px; }
+/* ---------- תיוג משתמשים (@) ---------- */
+.mbox { position: fixed; z-index: 90; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh2); padding: 4px; max-height: 280px; overflow-y: auto; }
+.mitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; background: transparent; border-radius: 10px; cursor: pointer; font: inherit; color: var(--ink); text-align: start; }
+.mitem.on, .mitem:hover { background: var(--c3); }
+.mitem span { display: flex; flex-direction: column; min-width: 0; }
+.mitem b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mitem small { color: var(--ink3); font-size: 12px; }
 /* ---------- חיפוש משתמשים ---------- */
 .usearch { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 6px 0 12px; height: 46px; max-width: 520px; background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r); color: var(--ink3); }
 .usearch input[type=search] { flex: 1; width: auto; min-width: 0; border: 0; background: transparent; outline: 0; box-shadow: none; padding: 0; border-radius: 0; font-size: 15px; }

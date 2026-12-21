@@ -549,7 +549,7 @@
           <b data-n="${Number(p.votes) || 0}">${fmt(p.votes)}</b>
           ${d['downvote:disabled'] || (d.privileges && d.privileges['posts:downvote'] === false) ? '' : `<button class="pact ${p.downvoted ? 'on down' : ''}" data-act="vote" data-dir="down" data-pid="${p.pid}" title="דיסלייק (נגד)" aria-label="דיסלייק"${mine ? ' disabled' : ''}>${ico('thumbdown')}</button>`}
         </span>
-        <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}">${ico('reply')}<span>הגב</span></button>
+        <button class="pact" data-act="quote" data-pid="${p.pid}" data-user="${esc(dec(u.username))}" data-slug="${esc(u.userslug || '')}">${ico('reply')}<span>הגב</span></button>
         ${mine ? '' : `<button class="pact" data-act="chat" data-uid="${p.uid}" title="שלח הודעה פרטית">${ico('chat')}<span>הודעה</span></button>`}
         <button class="pact ${p.bookmarked ? 'on' : ''}" data-act="bookmark" data-pid="${p.pid}" title="שמור">${ico('bookmark')}</button>
         <button class="pact" data-act="copylink" data-pid="${p.pid}" title="העתק קישור">${ico('link')}</button>
@@ -1412,6 +1412,63 @@
     hostMsg('ready');
   }
 
+  /* ---------------- תיוג משתמשים: השלמה אוטומטית אחרי @ (בעורך ובצ'אט) ---------------- */
+  const MENTION_TA = 'textarea.edta, #chatText, #quickText';
+  const mention = { ta: null, list: [], idx: 0, seq: 0, timer: null };
+  function mentionClose() { const b = $('#mbox'); if (b) b.remove(); mention.list = []; mention.ta = null; clearTimeout(mention.timer); mention.seq++; }
+  function mentionQuery(ta) {
+    const pos = ta.selectionStart; if (pos == null || pos !== ta.selectionEnd) return null;
+    const m = ta.value.slice(0, pos).match(/(^|[\s(])@([^\s@]{1,30})$/);
+    return m ? { q: m[2], start: pos - m[2].length - 1, end: pos } : null;
+  }
+  function mentionRender() {
+    let b = $('#mbox'); const ta = mention.ta; if (!ta) return;
+    if (!mention.list.length) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'mbox'; b.className = 'mbox'; b.setAttribute('role', 'listbox'); document.body.appendChild(b); }
+    b.innerHTML = mention.list.map((u, i) => `<button type="button" role="option" class="mitem ${i === mention.idx ? 'on' : ''}" data-i="${i}">${avatar(u, 26)}<span><b>${T(u.displayname || u.username)}</b>${u.userslug && u.userslug !== u.username ? `<small dir="ltr">@${esc(u.userslug)}</small>` : ''}</span></button>`).join('');
+    const r = ta.getBoundingClientRect(), h = b.offsetHeight, w = Math.min(320, innerWidth - 16);
+    b.style.width = w + 'px';
+    b.style.left = Math.max(8, Math.min(r.left + r.width - w, innerWidth - w - 8)) + 'px';
+    const up = r.top > h + 12;
+    b.style.top = (up ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
+  }
+  function mentionPick(i) {
+    const ta = mention.ta, u = mention.list[i], mq = ta && mentionQuery(ta); if (!ta || !u || !mq) { mentionClose(); return; }
+    const slug = u.userslug || u.username;
+    ta.value = ta.value.slice(0, mq.start) + '@' + slug + ' ' + ta.value.slice(mq.end);
+    const p = mq.start + slug.length + 2; ta.focus(); ta.setSelectionRange(p, p);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    mentionClose();
+  }
+  function mentionUpdate(ta) {
+    const mq = mentionQuery(ta);
+    if (!mq || !S.me) { mentionClose(); return; }
+    mention.ta = ta; clearTimeout(mention.timer);
+    mention.timer = setTimeout(async () => {
+      const seq = ++mention.seq;
+      try {
+        const d = await api('/users?query=' + enc(mq.q) + '&searchBy=username');
+        if (seq !== mention.seq || mention.ta !== ta || !mentionQuery(ta)) return;
+        const q = mq.q.toLowerCase();
+        mention.list = (d.users || []).filter(u => u.userslug && (!S.me || u.uid !== S.me.uid)).sort((a, b) => {
+          const pa = String(a.username).toLowerCase().startsWith(q) ? 0 : 1, pb = String(b.username).toLowerCase().startsWith(q) ? 0 : 1;
+          return pa - pb || (b.postcount || 0) - (a.postcount || 0);
+        }).slice(0, 6);
+        mention.idx = 0; mentionRender();
+      } catch (e) { mentionClose(); }
+    }, 150);
+  }
+  document.addEventListener('input', e => { if (e.target.matches && e.target.matches(MENTION_TA)) mentionUpdate(e.target); });
+  document.addEventListener('keydown', e => {
+    if (!mention.list.length || e.target !== mention.ta) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); const n = mention.list.length; mention.idx = (mention.idx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mentionRender(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); mentionPick(mention.idx); }
+    else if (e.key === 'Escape') { e.stopImmediatePropagation(); mentionClose(); }
+  }, true);
+  document.addEventListener('mousedown', e => { const it = e.target.closest && e.target.closest('#mbox .mitem'); if (it) { e.preventDefault(); mentionPick(+it.dataset.i); } else if (!e.target.closest || !e.target.closest(MENTION_TA)) mentionClose(); });
+  document.addEventListener('focusout', e => { if (e.target === mention.ta) setTimeout(() => { if (document.activeElement !== mention.ta) mentionClose(); }, 150); });
+  window.addEventListener('hashchange', mentionClose);
+
   /* ---------------- אירועים גלובליים ---------------- */
   document.addEventListener('input', e => { if (e.target.matches && e.target.matches('.usearch input')) liveUsers(e.target); });
   document.addEventListener('click', e => {
@@ -1470,7 +1527,7 @@
       else if (act === 'quote') {
         const ta = $('#replyText'); if (!ta) { needLogin('התחבר כדי להגיב.'); return; }
         const f = $('#replyForm'); f.dataset.toPid = el.dataset.pid; $('#replyTo').textContent = '· בתגובה ל-' + el.dataset.user;
-        openComposer((ta.value ? ta.value + '\n' : '') + `@${el.dataset.user} `);
+        openComposer((ta.value ? ta.value + '\n' : '') + `@${el.dataset.slug || el.dataset.user} `); // תיוג אמיתי: לפי ה-slug של המשתמש
       }
       return;
     }
