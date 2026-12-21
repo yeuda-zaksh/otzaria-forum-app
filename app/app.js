@@ -11,6 +11,7 @@
   const HOST = !!(window.chrome && window.chrome.webview) || /[?&]host=1\b/.test(location.search);
   const hostMsg = m => { try { window.chrome.webview.postMessage(m); } catch (e) { /* בדפדפן רגיל אין חלון לשלוט בו */ } };
   if (HOST) document.documentElement.classList.add('host');
+  const HCFG = { notify: true, autostart: false, tray: true }; // הגדרות התוכנה (מגיעות מהמארח)
   const WINBAR = HOST ? `<div class="winbar" id="winbar" aria-label="סרגל חלון"><div class="wctl">
       <button class="wbtn wclose" data-win="close" title="סגור" aria-label="סגור"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg></button>
       <button class="wbtn wmax" data-win="max" title="הגדל / שחזר" aria-label="הגדל או שחזר"><svg class="i-max" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg><svg class="i-rest" viewBox="0 0 10 10"><path d="M3 3V1h6v6H7M1 3h6v6H1z"/></svg></button>
@@ -142,7 +143,8 @@
     const r = await fetch(API + path, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
     if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
     const d = await r.json();
-    cache.set(path, { t: Date.now(), d });
+    cache.delete(path); cache.set(path, { t: Date.now(), d });
+    while (cache.size > 24) cache.delete(cache.keys().next().value); // מטמון מוגבל: בלי זה כל דף שנטען נשאר בזיכרון
     return d;
   }
   async function write(method, path, body) {
@@ -965,7 +967,7 @@
   const roomApi = async id => unwrap(await api('/v3/chats/' + id, { fresh: true }));
   async function refreshChatUnread() {
     if (!S.me) return;
-    try { const d = await roomsApi(); S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot(); } catch (e) { /* ללא צ'אט */ }
+    try { const d = await roomsApi(); S.chatUnread = (d.rooms || []).filter(r => r.unread).length; updateChatDot(); notifyChats(d.rooms); } catch (e) { /* ללא צ'אט */ }
   }
   const roomTitle = r => {
     if (r.roomName) return T(r.roomName);
@@ -1519,7 +1521,17 @@
       [7, 'bottom:0;left:0;width:8px;height:8px;cursor:nesw-resize'], [8, 'bottom:0;right:0;width:8px;height:8px;cursor:nwse-resize']];
     const addGrips = () => grips.forEach(g => { const d = document.createElement('div'); d.className = 'rgrip'; d.style.cssText = g[1]; d.addEventListener('mousedown', e => { if (e.button === 0) { e.preventDefault(); hostMsg('resize:' + g[0]); } }); document.body.appendChild(d); });
     if (document.body) addGrips(); else addEventListener('DOMContentLoaded', addGrips);
-    try { window.chrome.webview.addEventListener('message', e => document.documentElement.classList.toggle('maxed', e.data === 'max')); } catch (e) { /* */ }
+    try {
+      window.chrome.webview.addEventListener('message', e => {
+        const d = String(e.data || '');
+        if (d === 'max' || d === 'normal') document.documentElement.classList.toggle('maxed', d === 'max');
+        else if (d.startsWith('cfg:')) { const a = d.slice(4).split(','); HCFG.notify = a[0] === '1'; HCFG.autostart = a[1] === '1'; HCFG.tray = a[2] === '1'; syncHostSettings(); }
+        else if (d.startsWith('go:')) { // לחיצה על התראת Windows: פותחים את היעד בתוך האפליקציה
+          const p = d.slice(3), l = internalLink(p.startsWith(BASE) ? p : BASE + (p[0] === '/' ? '' : '/') + p);
+          if (l) goInternal(l);
+        }
+      });
+    } catch (e) { /* */ }
     hostMsg('ready');
   }
 
@@ -1624,9 +1636,11 @@
       else if (act === 'umenu') {
         e.stopPropagation();
         if ($('#pop')) { closePop(); return; }
-        popover(el, `<a class="pop-i" href="#/user/${enc(S.me.userslug)}">${ico('user')}הפרופיל שלי</a><a class="pop-i" href="${BASE}/user/${enc(S.me.userslug)}/settings" target="_blank" rel="noopener">${ico('star')}הגדרות חשבון</a><button class="pop-i" data-act="logout">${ico('out')}התנתקות</button>`);
+        popover(el, `<a class="pop-i" href="#/user/${enc(S.me.userslug)}">${ico('user')}הפרופיל שלי</a><a class="pop-i" href="${BASE}/user/${enc(S.me.userslug)}/settings" target="_blank" rel="noopener">${ico('star')}הגדרות חשבון</a>${HOST ? `<button class="pop-i" data-act="hostset">${ico('star')}הגדרות התוכנה</button>` : ''}<button class="pop-i" data-act="logout">${ico('out')}התנתקות</button>`);
       }
       else if (act === 'logout') { closePop(); logout(); }
+      else if (act === 'hostset') { closePop(); hostSettings(); }
+      else if (act === 'hosttest') hostMsg('notifytest');
       else if (act === 'chat') startChat(el.dataset.uid, el);
       else if (act === 'emoji') { const p = $('#emojiPan'); if (p) p.hidden = !p.hidden; }
       else if (act === 'attach') { const f = el.closest('form'); const fi = $('.edfile:not([data-kind])', f) || $('#chatFile', f); if (fi) fi.click(); }
@@ -1684,12 +1698,92 @@
   // רענון מוני "לא נקראו", הודעות והתראות: כל 15 שניות, וגם מיד כשחוזרים לחלון או עוברים מסך
   async function refreshBell() {
     if (!S.me) return;
-    try { const n = await api('/notifications', { fresh: true }); S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); } catch (e) { /* */ }
+    try { const n = await api('/notifications', { fresh: true }); const list = n.notifications || []; S.unread = list.filter(x => !x.read).length; updateBell(); notifyBell(list); } catch (e) { /* */ }
   }
+
+  /* ---------------- התראות Windows ---------------- */
+  // כל סבב רענון משווה למה שכבר ראינו: הסבב הראשון רק "מסמן" (בלי להתריע על מה שהיה קיים), ומשם כל התראה או הודעה חדשה שלא נקראה
+  // נשלחת למארח, שמציג אותה כהתראת Windows. כשהחלון בפוקוס לא מתריעים (המשתמש רואה את המונים).
+  const NOTIFY = { uid: null, n: null, c: null, q: [], t: 0 };
+  function notifyReset() { if (!S.me) { NOTIFY.uid = null; NOTIFY.n = NOTIFY.c = null; return false; } if (NOTIFY.uid !== S.me.uid) { NOTIFY.uid = S.me.uid; NOTIFY.n = NOTIFY.c = null; } return true; }
+  function notifyQueue(title, body, path) {
+    NOTIFY.q.push({ title, body, path });
+    clearTimeout(NOTIFY.t);
+    NOTIFY.t = setTimeout(() => { // אוספים כמה שניות: אם הגיעו כמה דברים יחד, שולחים התראה אחת מסכמת
+      const q = NOTIFY.q.splice(0); if (!q.length) return;
+      const m = q.length === 1 ? q[0] : { title: q.length + ' התראות חדשות', body: q.slice(0, 3).map(i => i.title + (i.body ? ': ' + i.body : '')).join('\n'), path: '' };
+      hostMsg('notify:' + [m.title, m.body, m.path].join('\u001f'));
+    }, 2500);
+  }
+  // סוגי התראות: לכל סוג מתג משלו (נשמר במחשב). preview: להציג את תוכן ההודעה בהתראה (כבוי = רק "יש הודעה חדשה", לפרטיות)
+  const NKINDS = [['chat', 'הודעה פרטית חדשה'], ['mention', 'אזכור (תיוג) שלי'], ['reply', 'תגובה בנושא או בפוסט שלי'], ['like', 'לייק על פוסט שלי'], ['topic', 'נושא חדש (ממשתמשים וקטגוריות שאני עוקב אחריהם)'], ['follow', 'עוקב חדש'], ['other', 'התראות אחרות']];
+  const NLABEL = { chat: 'הודעה פרטית חדשה', mention: 'אזכור חדש', reply: 'תגובה חדשה', like: 'לייק חדש', topic: 'נושא חדש', follow: 'עוקב חדש', other: 'התראה חדשה' };
+  const NCFG = Object.assign({ chat: 1, mention: 1, reply: 1, topic: 1, follow: 1, like: 0, other: 1, preview: 1 }, (() => { try { return JSON.parse(localStorage.getItem('otz-notif')) || {}; } catch (e) { return {}; } })());
+  const nOn = k => !!HCFG.notify && !!NCFG[k];
+  function nKind(type) {
+    const t = String(type || '');
+    if (/chat/.test(t)) return 'chat';
+    if (/mention/.test(t)) return 'mention';
+    if (/reply|new-post|post-edit/.test(t)) return 'reply';
+    if (/vote|like|reaction/.test(t)) return 'like';
+    if (/topic/.test(t)) return 'topic';
+    if (/follow/.test(t)) return 'follow';
+    return 'other';
+  }
+  function notifyBell(list) {
+    if (!HOST || !notifyReset()) return;
+    const unread = list.filter(x => !x.read), seen = NOTIFY.n;
+    NOTIFY.n = new Set(unread.map(x => String(x.nid)));
+    if (!seen || !HCFG.notify || document.hasFocus()) return;
+    unread.filter(x => !seen.has(String(x.nid))).forEach(x => {
+      const k = nKind(x.type);
+      if (k === 'chat' || !nOn(k)) return; // הודעות פרטיות מטופלות מרשימת השיחות (למניעת כפילות)
+      notifyQueue(NLABEL[k], NCFG.preview ? strip(x.bodyShort || x.bodyLong || '') : '', x.path || '');
+    });
+  }
+  function notifyChats(rooms) {
+    if (!HOST || !notifyReset()) return;
+    const cur = new Map(), seen = NOTIFY.c;
+    (rooms || []).filter(r => r.unread).forEach(r => { const t = r.teaser; cur.set(String(r.roomId), String((t && (t.timestamp || t.mid || t.content)) || r.unread)); });
+    NOTIFY.c = cur;
+    if (!seen || !nOn('chat') || document.hasFocus()) return;
+    (rooms || []).filter(r => r.unread && cur.get(String(r.roomId)) !== seen.get(String(r.roomId))).forEach(r => {
+      const t = r.teaser, who = t && t.user ? dec(t.user.displayname || t.user.username || '') : '';
+      notifyQueue(NLABEL.chat + (who && NCFG.preview ? ' מאת ' + who : ''), t && NCFG.preview ? strip(t.content || '') : '', '/chats/' + r.roomId);
+    });
+  }
+  // חלון הגדרות התוכנה (התראות, הפעלה עם Windows, מגש מערכת)
+  function hostSettings() {
+    const row = (k, label) => `<label class="check"><input type="checkbox" data-hset="${k}"${HCFG[k] ? ' checked' : ''}> ${label}</label>`;
+    const nrow = (k, label) => `<label class="check"><input type="checkbox" data-nk="${k}"${NCFG[k] ? ' checked' : ''}> ${label}</label>`;
+    modal(`<h2 class="vilna">הגדרות התוכנה</h2><div class="form" id="hostSet">
+      ${row('notify', '<b>התראות Windows</b> (מתג ראשי)')}
+      <fieldset class="nset"><legend>על מה להתריע</legend>${NKINDS.map(n => nrow(n[0], n[1])).join('')}${nrow('preview', 'להציג בהתראה את תוכן ההודעה ושם השולח')}</fieldset>
+      ${row('autostart', 'הפעלה אוטומטית עם Windows (ברקע, במגש המערכת)')}
+      ${row('tray', 'סגירת החלון ממשיכה לפעול ברקע, כדי שההתראות יימשכו')}
+      <p class="muted">לא מתריעים כשהחלון פתוח ופעיל. כדי לצאת לגמרי, לחץ על סמל התוכנה במגש המערכת ובחר "יציאה".</p>
+      <button type="button" class="btn btn-sec" data-act="hosttest">שלח התראת בדיקה</button>
+    </div>`, 'dlg-sm');
+    syncHostSettings();
+  }
+  function syncHostSettings() {
+    $$('#hostSet [data-hset]').forEach(c => { c.checked = !!HCFG[c.dataset.hset]; });
+    $$('#hostSet [data-nk]').forEach(c => { c.checked = !!NCFG[c.dataset.nk]; c.disabled = !HCFG.notify; });
+  }
+  document.addEventListener('change', e => {
+    const t = e.target, k = t.dataset && t.dataset.hset, nk = t.dataset && t.dataset.nk;
+    if (k) hostMsg('set:' + k + ':' + (t.checked ? 1 : 0));
+    if (nk) { NCFG[nk] = t.checked ? 1 : 0; try { localStorage.setItem('otz-notif', JSON.stringify(NCFG)); } catch (x) { /* */ } }
+  });
+
+  // הרצה ברקע (חלון מוסתר במגש) חסכונית: בדיקה אחת בדקה, בלי רענון מוני "לא נקראו" (שמיועדים רק לתצוגה)
   let badgeAt = 0;
   function refreshBadges(force) {
-    if (!S.me || document.hidden || (!force && Date.now() - badgeAt < 4000)) return;
-    badgeAt = Date.now(); refreshUnreadTopics(); refreshChatUnread(); refreshBell();
+    const bg = HOST && (document.hidden || !document.hasFocus()); // חלון מוסתר או לא בפוקוס: בדיקה אחת בדקה
+    if (!S.me || (document.hidden && !HOST) || (!force && Date.now() - badgeAt < 4000) || (bg && Date.now() - badgeAt < 55000)) return;
+    badgeAt = Date.now();
+    if (!bg) refreshUnreadTopics();
+    refreshChatUnread(); refreshBell();
   }
   setInterval(() => refreshBadges(true), 15000);
   document.addEventListener('visibilitychange', () => refreshBadges());

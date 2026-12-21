@@ -9,10 +9,12 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace OtzariaForum
 {
@@ -24,15 +26,21 @@ namespace OtzariaForum
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string selftest = null;
-            for (int i = 0; i < args.Length - 1; i++)
+            bool background = false; // --background: הפעלה עם Windows, ישר למגש המערכת בלי לפתוח חלון
+            for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--selftest") selftest = args[i + 1];
+                if (args[i] == "--selftest" && i < args.Length - 1) selftest = args[i + 1];
+                if (args[i] == "--background") background = true;
             }
-            bool created;
-            var mutex = new System.Threading.Mutex(true, selftest == null ? "OtzariaForumApp_v1" : "OtzariaForumApp_selftest", out created);
-            if (!created) return; // כבר רץ
-            Application.Run(new MainForm(selftest));
+            string suffix = selftest == null ? "v1" : "selftest";
+            bool created, evCreated;
+            var mutex = new Mutex(true, "OtzariaForumApp_" + suffix, out created);
+            // אירוע שמודיע למופע שכבר רץ (אולי מוסתר במגש) להציג את החלון
+            var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "OtzariaForumApp_show_" + suffix, out evCreated);
+            if (!created) { try { showEvent.Set(); } catch (Exception) { } return; } // כבר רץ: מציגים את החלון הקיים
+            Application.Run(new MainForm(selftest, background && selftest == null, showEvent));
             GC.KeepAlive(mutex);
+            GC.KeepAlive(showEvent);
         }
     }
 
@@ -48,9 +56,183 @@ namespace OtzariaForum
         bool selftestStarted;
         bool inAuth; // בתהליך התחברות עם Google
 
+        /* ---------------- מגש מערכת, התראות והפעלה עם Windows ---------------- */
+        // האפליקציה יכולה להמשיך לרוץ ברקע (סמל במגש) ולהציג התראות Windows על התראות והודעות חדשות.
+        // הממשק מזהה אירועים חדשים ושולח "notify:כותרת\u001fתוכן\u001fנתיב"; לחיצה על ההתראה פותחת את החלון ומנווטת לנתיב.
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunName = "OtzariaForum";
+        NotifyIcon tray;
+        ToolStripMenuItem miNotify, miAutostart, miTray;
+        bool optNotify = true, optTray = true, trayTipShown;
+        bool quitting, background, startMaximized, startedHidden, updatePending;
+        Rectangle intendedBounds;
+        string pendingPath = "";
+        EventWaitHandle showEvent;
+
+        public static bool AutostartEnabled()
+        {
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) { return k != null && k.GetValue(RunName) != null; } }
+            catch (Exception) { return false; }
+        }
+
+        static void SetAutostart(bool on)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (on) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\" --background");
+                    else k.DeleteValue(RunName, false);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        string SettingsFile { get { return Path.Combine(userDir, "settings.txt"); } }
+
+        void LoadSettings()
+        {
+            try
+            {
+                if (!File.Exists(SettingsFile)) return;
+                foreach (string line in File.ReadAllLines(SettingsFile))
+                {
+                    int i = line.IndexOf('=');
+                    if (i <= 0) continue;
+                    string k = line.Substring(0, i).Trim(), v = line.Substring(i + 1).Trim();
+                    if (k == "notify") optNotify = v != "0";
+                    else if (k == "tray") optTray = v != "0";
+                    else if (k == "traytip") trayTipShown = v == "1";
+                }
+            }
+            catch (Exception) { }
+        }
+
+        void SaveSettings()
+        {
+            try
+            {
+                Directory.CreateDirectory(userDir);
+                File.WriteAllText(SettingsFile, "notify=" + (optNotify ? "1" : "0") + "\r\ntray=" + (optTray ? "1" : "0") + "\r\ntraytip=" + (trayTipShown ? "1" : "0") + "\r\n");
+            }
+            catch (Exception) { }
+        }
+
+        void InitTray()
+        {
+            tray = new NotifyIcon();
+            try { tray.Icon = new Icon(Path.Combine(baseDir, "icon.ico"), SystemInformation.SmallIconSize); } catch (Exception) { tray.Icon = Icon ?? SystemIcons.Application; }
+            tray.Text = "פורום אוצריא";
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.RightToLeft = RightToLeft.Yes;
+            ToolStripMenuItem miOpen = new ToolStripMenuItem("פתח את פורום אוצריא");
+            miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
+            miOpen.Click += delegate { ShowFromTray(); };
+            miNotify = new ToolStripMenuItem("התראות Windows"); miNotify.CheckOnClick = true;
+            miNotify.Click += delegate { SetOption("notify", miNotify.Checked); };
+            miAutostart = new ToolStripMenuItem("הפעל עם Windows"); miAutostart.CheckOnClick = true;
+            miAutostart.Click += delegate { SetOption("autostart", miAutostart.Checked); };
+            miTray = new ToolStripMenuItem("סגירת החלון ממשיכה ברקע"); miTray.CheckOnClick = true;
+            miTray.Click += delegate { SetOption("tray", miTray.Checked); };
+            ToolStripMenuItem miQuit = new ToolStripMenuItem("יציאה");
+            miQuit.Click += delegate { Quit(); };
+            menu.Items.Add(miOpen);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miNotify); menu.Items.Add(miAutostart); menu.Items.Add(miTray);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miQuit);
+            menu.Opening += delegate { SyncMenu(); };
+            tray.ContextMenuStrip = menu;
+            tray.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+            tray.BalloonTipClicked += delegate
+            {
+                string p = pendingPath; pendingPath = "";
+                ShowFromTray();
+                if (!string.IsNullOrEmpty(p)) PostToPage("go:" + p);
+            };
+            SyncMenu();
+            tray.Visible = true;
+        }
+
+        void SyncMenu()
+        {
+            if (miNotify == null) return;
+            miNotify.Checked = optNotify; miAutostart.Checked = AutostartEnabled(); miTray.Checked = optTray;
+        }
+
+        void SetOption(string key, bool on)
+        {
+            if (key == "notify") optNotify = on;
+            else if (key == "tray") optTray = on;
+            else if (key == "autostart") SetAutostart(on);
+            else return;
+            SaveSettings(); SyncMenu(); SendConfig();
+        }
+
+        void PostToPage(string s)
+        {
+            try { if (web != null && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsString(s); } catch (Exception) { }
+        }
+
+        void SendConfig() { PostToPage("cfg:" + (optNotify ? "1" : "0") + "," + (AutostartEnabled() ? "1" : "0") + "," + (optTray ? "1" : "0")); }
+
+        static string Clip(string s, int n)
+        {
+            s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            return s.Length > n ? s.Substring(0, n - 1) + "…" : s;
+        }
+
+        // התראת Windows (בועית מגש, שמוצגת כהתראה במרכז ההתראות). force: בדיקה מהגדרות, גם כשההתראות כבויות
+        void ShowToast(string title, string body, string path, bool force)
+        {
+            if (tray == null || (!optNotify && !force)) return;
+            title = Clip(title, 60); body = Clip(body, 240);
+            if (title.Length == 0) title = "פורום אוצריא";
+            if (body.Length == 0) body = title;
+            pendingPath = path ?? "";
+            try { tray.ShowBalloonTip(8000, title, body, ToolTipIcon.None); } catch (Exception) { }
+        }
+
+        void ShowFromTray()
+        {
+            try
+            {
+                SetMemoryLow(false);
+                if (updatePending) { updatePending = false; var ignored = CheckForUpdateAsync(); }
+                if (!Visible) Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = lastState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+                TopMost = true; TopMost = false; // מביא לחזית גם כשההפעלה הגיעה מתהליך אחר
+                Activate();
+            }
+            catch (Exception) { }
+        }
+
+        // כשהחלון מוסתר מורידים את צריכת הזיכרון של הדפדפן הפנימי; כשהוא חוזר, חוזרים לרגיל
+        bool wantLow;
+        void SetMemoryLow(bool low)
+        {
+            wantLow = low;
+            if (low) { try { GC.Collect(); SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1)); } catch (Exception) { } }
+            try { if (web != null && web.CoreWebView2 != null) web.CoreWebView2.MemoryUsageTargetLevel = low ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal; } catch (Exception) { }
+        }
+
+        void HideToTray()
+        {
+            Hide();
+            SetMemoryLow(true);
+            if (!trayTipShown && tray != null)
+            {
+                trayTipShown = true; SaveSettings();
+                try { tray.ShowBalloonTip(6000, "פורום אוצריא ממשיך לפעול ברקע", "ההתראות ימשיכו להגיע. לפתיחה לחץ על הסמל במגש, ולסגירה מלאה בחר \"יציאה\" בתפריט שלו.", ToolTipIcon.None); } catch (Exception) { }
+            }
+        }
+
+        void Quit() { quitting = true; Close(); }
+
         /* ---------------- מסגרת החלון כחלק מהממשק ---------------- */
         // החלון ללא מסגרת מערכת: סרגל הכותרת וכפתורי החלון (מימין לשמאל: סגירה, הגדלה, מזעור) מצוירים בממשק עצמו בצד שמאל.
         // הממשק שולח הודעות (גרירה, שינוי גודל, כפתורים) והחלון מבצע אותן.
+        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref Margins m);
@@ -99,6 +281,7 @@ namespace OtzariaForum
         {
             base.OnSizeChanged(e);
             if (WindowState != lastState && WindowState != FormWindowState.Minimized) { lastState = WindowState; SendWindowState(); }
+            if (selftest == null) { bool min = WindowState == FormWindowState.Minimized; if (min != wantLow && Visible) SetMemoryLow(min); } // מזעור = זיכרון נמוך
         }
 
         void SendWindowState()
@@ -112,7 +295,18 @@ namespace OtzariaForum
             {
                 if (e.Source == null || !e.Source.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) return; // רק מהממשק שלנו
                 string msg = e.TryGetWebMessageAsString();
-                if (msg == "ready") SendWindowState();
+                if (msg == "ready") { SendWindowState(); SendConfig(); }
+                else if (msg != null && msg.StartsWith("notify:"))
+                {
+                    string[] p = msg.Substring(7).Split('\u001f');
+                    ShowToast(p[0], p.Length > 1 ? p[1] : "", p.Length > 2 ? p[2] : "", false);
+                }
+                else if (msg == "notifytest") ShowToast("פורום אוצריא", "כך תיראה התראה על הודעה או תגובה חדשה", "", true);
+                else if (msg != null && msg.StartsWith("set:"))
+                {
+                    string[] p = msg.Substring(4).Split(':');
+                    if (p.Length == 2) SetOption(p[0], p[1] == "1");
+                }
                 else if (msg == "min") WindowState = FormWindowState.Minimized;
                 else if (msg == "max") WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
                 else if (msg == "close") Close();
@@ -127,10 +321,12 @@ namespace OtzariaForum
             catch (Exception) { }
         }
 
-        public MainForm(string selftestOut)
+        public MainForm(string selftestOut, bool startInBackground, EventWaitHandle showEvt)
         {
             FormBorderStyle = FormBorderStyle.None;
             selftest = selftestOut;
+            background = startInBackground; startedHidden = startInBackground;
+            showEvent = showEvt;
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
             appDir = Path.Combine(baseDir, "app");
             userDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Otzaria Forum");
@@ -143,6 +339,34 @@ namespace OtzariaForum
             Size = new Size(Math.Min((int)(1240 * scale), wa.Width - 40), Math.Min((int)(820 * scale), wa.Height - 40));
             StartPosition = FormStartPosition.CenterScreen;
             LoadWindowBounds();
+            LoadSettings();
+            if (selftest == null) InitTray();
+            if (showEvent != null && selftest == null)
+            {
+                // מופע שני של התוכנה (או לחיצה על קיצור הדרך) מציג את החלון הקיים
+                ThreadPool.RegisterWaitForSingleObject(showEvent, delegate (object st, bool timedOut)
+                {
+                    try { if (IsHandleCreated) BeginInvoke(new MethodInvoker(ShowFromTray)); } catch (Exception) { }
+                }, null, -1, false);
+            }
+            if (background)
+            {
+                // הפעלה עם Windows: החלון נפתח רגע מחוץ למסך כדי שהממשק ייטען, ואז מוסתר ישר למגש
+                startMaximized = WindowState == FormWindowState.Maximized;
+                if (startMaximized) WindowState = FormWindowState.Normal;
+                intendedBounds = Bounds;
+                StartPosition = FormStartPosition.Manual;
+                Location = new Point(-32000, -32000);
+                Shown += delegate
+                {
+                    if (!background) return;
+                    background = false;
+                    Hide();
+                    SetMemoryLow(true);
+                    Bounds = intendedBounds;
+                    if (startMaximized) { WindowState = FormWindowState.Maximized; lastState = FormWindowState.Maximized; }
+                };
+            }
 
             web = new WebView2();
             web.Dock = DockStyle.Fill;
@@ -156,7 +380,19 @@ namespace OtzariaForum
                 if (e.KeyCode == Keys.Escape && inAuth && web.CoreWebView2 != null) { inAuth = false; web.CoreWebView2.Navigate(Entry); }
             };
             Load += async delegate { await InitAsync(); };
-            FormClosing += delegate { SaveWindowBounds(); };
+            FormClosing += delegate (object s, FormClosingEventArgs e)
+            {
+                // סגירת החלון על ידי המשתמש רק מסתירה למגש, כדי שההתראות ימשיכו להגיע. יציאה מלאה: "יציאה" בתפריט המגש
+                if (!quitting && optTray && tray != null && e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    SaveWindowBounds();
+                    HideToTray();
+                    return;
+                }
+                SaveWindowBounds();
+                if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+            };
         }
 
         async Task InitAsync()
@@ -164,7 +400,9 @@ namespace OtzariaForum
             try
             {
                 Directory.CreateDirectory(Path.Combine(userDir, "WebView2"));
-                env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(userDir, "WebView2"), null);
+                // דגלים חסכוניים: בלי רכיבים שלא נחוצים לאפליקציה (תרגום, מדיה, עדכוני רכיבים ורשת רקע) ותהליך עיבוד אחד
+                var opts = new CoreWebView2EnvironmentOptions("--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication --disable-background-networking --disable-component-update --no-pings --disable-breakpad --renderer-process-limit=1");
+                env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(userDir, "WebView2"), opts);
                 await web.EnsureCoreWebView2Async(env);
             }
             catch (Exception ex)
@@ -174,11 +412,12 @@ namespace OtzariaForum
                     "פורום אוצריא", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
                     MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
                 if (r == DialogResult.Yes) OpenExternal(WebView2Download);
-                Close();
+                Quit();
                 return;
             }
 
             CoreWebView2 core = web.CoreWebView2;
+            if (wantLow) SetMemoryLow(true);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.AddWebResourceRequestedFilter(Prefix + "*", CoreWebView2WebResourceContext.All);
@@ -205,7 +444,8 @@ namespace OtzariaForum
                 };
             }
             core.Navigate(Entry);
-            if (selftest == null) { var ignored = CheckForUpdateAsync(); }
+            // בהפעלה שקטה ברקע לא קופצים חלונות: בדיקת העדכון נדחית עד שהמשתמש פותח את החלון
+            if (selftest == null) { if (startedHidden) updatePending = true; else { var ignored = CheckForUpdateAsync(); } }
         }
 
         /* ---------------- עדכון התוכנה ---------------- */
@@ -286,7 +526,7 @@ namespace OtzariaForum
                     MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
                 return;
             }
-            Close(); // ההתקנה השקטה תתקין ותפתח את האפליקציה מחדש
+            Quit(); // ההתקנה השקטה תתקין ותפתח את האפליקציה מחדש
         }
 
         // מגיש את קבצי הממשק מהתיקייה app ליד ה-exe
