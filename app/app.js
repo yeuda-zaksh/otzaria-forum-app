@@ -166,7 +166,7 @@
     const c = await api('/categories', { fresh: true });
     S.cats = c.categories || [];
     S.me = c.loggedIn ? c.loggedInUser : null;
-    if (S.me) { api('/notifications', { fresh: true }).then(n => { S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); }).catch(() => {}); }
+    if (S.me) { setTimeout(() => pullNotifFromForum(false), 0); api('/notifications', { fresh: true }).then(n => { S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); }).catch(() => {}); }
   }
 
   /* ---------------- רכיבים ---------------- */
@@ -441,7 +441,8 @@
       else if (a === 'topic') ({ html, title } = await vTopic(b, c, q.has('page') ? (+q.get('page') || 1) : 0));
       else if (a === 'tags') ({ html, title } = await vTags());
       else if (a === 'tag') ({ html, title } = await vTag(b, +q.get('page') || 1));
-      else if (a === 'users') ({ html, title } = await vUsers(+q.get('page') || 1, q.get('q') || ''));
+      else if (a === 'settings') ({ html, title } = await vSettings(b));
+      else if (a === 'users') ({ html, title } = await vUsers(+q.get('page') || 1, q.get('q') || '', q.get('sort') || ''));
       else if (a === 'user') ({ html, title } = await vUser(b, q.get('tab') || 'posts'));
       else if (a === 'search') ({ html, title } = await vSearch(q.get('q') || '', +q.get('page') || 1));
       else if (a === 'chats') ({ html, title } = await vChats());
@@ -514,7 +515,7 @@
     unsolved: ['לא נפתר', 'שאלות שעדיין מחכות לתשובה']
   };
   async function vFeed(kind, page) {
-    const d = await api(`/${kind}${page > 1 ? '?page=' + page : ''}`);
+    const d = await api(`/${kind}${page > 1 ? '?page=' + page : ''}`, { fresh: kind === 'unread' }); // "לא נקראו" תמיד טרי, אחרת נושאים שכבר נקראו חוזרים מהמטמון
     const [t, s] = FEEDS[kind];
     return { html: `<div class="wrap">${pageHead(t, s, newBtn())}${tabsFeed(kind)}${topicList(d.topics)}${pager(d.pagination, '#/' + kind)}</div>`, title: t };
   }
@@ -538,8 +539,16 @@
     return { html, title: dec(d.name) };
   }
 
+  // משתתפי הנושא (לתיוג עם @): נאספים מכל פוסט שמוצג. הראשון בהצעות הוא פותח הנושא
+  function notePerson(u, idx) {
+    if (!u || !u.uid) return;
+    if (!S._ppl) S._ppl = new Map();
+    const o = S._ppl.get(u.uid);
+    if (!o) S._ppl.set(u.uid, Object.assign({}, u, { _last: idx })); else if (idx > o._last) o._last = idx;
+  }
   function postCard(p, d) {
     const u = p.user || {};
+    notePerson(u, p.index);
     const mine = S.me && p.uid === S.me.uid;
     return `<article class="post card ${p.index === 0 ? 'is-op' : ''}" id="p${p.pid}" data-pid="${p.pid}" data-idx="${p.index}">
       <header class="post-h">
@@ -581,6 +590,7 @@
       S._focusIdx = idx;
     }
     S._tp = { tid: d.tid, slug: String(d.slug || '').split('/')[1] || '', lo: (d.pagination && d.pagination.currentPage) || page, hi: (d.pagination && d.pagination.currentPage) || page, count: (d.pagination && d.pagination.pageCount) || 1, busy: false };
+    S._ppl = new Map(); S._opUid = d.uid; if (d.user) notePerson(d.user, -1);
     const base = `#/topic/${tid}/${enc(String(d.slug || '').split('/')[1] || '')}`;
     const canReply = S.me && d.privileges && d.privileges['topics:reply'];
     const html = `<div class="wrap narrow">
@@ -597,6 +607,7 @@
       <div class="posts">${(d.posts || []).map(p => postCard(p, d)).join('')}</div>
       <div id="tBot" class="tsent"></div>
       ${canReply ? quickReply(d) : replyGate(d)}
+      <button type="button" class="tdown" id="tDown" data-act="tend" title="לסוף השרשור" aria-label="לסוף השרשור" hidden>${ico('down')}</button>
     </div>`;
     S._topic = d;
     return { html, title: dec(d.title) };
@@ -769,30 +780,42 @@
     const d = await api(`/tags/${enc(tag)}${page > 1 ? '?page=' + page : ''}`);
     return { html: `<div class="wrap"><nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/tags">תגיות</a><span>/</span><b>${T(tag)}</b></nav>${pageHead('#' + T(tag), `${fmt(d.topic_count || (d.topics || []).length)} נושאים`)}${topicList(d.topics)}${pager(d.pagination, '#/tag/' + enc(tag))}</div>`, title: '#' + dec(tag) };
   }
-  async function vUsers(page, query) {
-    query = (query || '').trim();
-    const qs = [query ? 'query=' + enc(query) + '&searchBy=username' : '', page > 1 ? 'page=' + page : ''].filter(Boolean).join('&');
-    const d = await api('/users' + (qs ? '?' + qs : ''));
-    const form = `<form class="usearch" role="search" onsubmit="location.hash='#/users'+(this.q.value.trim()?'?q='+encodeURIComponent(this.q.value.trim()):'');return false"><span>${ico('search')}</span><input type="search" name="q" value="${esc(query)}" placeholder="חפש לפי שם משתמש" aria-label="חפש לפי שם משתמש" autocomplete="off"><button class="btn btn-primary" type="submit">חיפוש</button></form>`;
-    return { html: `<div class="wrap">${pageHead('חברי הקהילה', '')}${form}<div id="ures">${usersResults(d, query)}</div></div>`, title: 'משתמשים' };
+  // מיון וסינון משתמשים: חדשים בפורום, לפי מספר הודעות, לפי מוניטין, ומחוברים עכשיו. [מפתח בכתובת, תווית, section בפורום, sortBy בחיפוש]
+  const USORTS = [['', 'חדשים בפורום', 'joindate', 'joindate'], ['posts', 'לפי מספר הודעות', 'sort-posts', 'postcount'], ['rep', 'לפי מוניטין', 'sort-reputation', 'reputation'], ['online', 'מחוברים עכשיו', 'online', 'lastonline']];
+  const usortOf = k => USORTS.find(x => x[0] === k) || USORTS[0];
+  const usersApi = (query, sort, page) => {
+    const s = usortOf(sort), p = [];
+    if (query) { p.push('query=' + enc(query), 'searchBy=username', 'sortBy=' + s[3]); if (s[0] === 'online') p.push('onlineOnly=true'); }
+    else if (s[2] !== 'joindate') p.push('section=' + s[2]);
+    if (page > 1) p.push('page=' + page);
+    return '/users' + (p.length ? '?' + p.join('&') : '');
+  };
+  const usersHash = (query, sort, page) => '#/users' + [query ? 'q=' + enc(query) : '', sort ? 'sort=' + sort : '', page > 1 ? 'page=' + page : ''].filter(Boolean).map((x, i) => (i ? '&' : '?') + x).join('');
+  const usersTabs = (query, sort) => `<div class="tabs usort" role="tablist" aria-label="מיון משתמשים">${USORTS.map(s => `<a role="tab" class="${s[0] === (sort || '') ? 'on' : ''}" data-usort="${s[0]}" href="${usersHash(query, s[0], 1)}">${s[1]}</a>`).join('')}</div>`;
+  async function vUsers(page, query, sort) {
+    query = (query || '').trim(); sort = usortOf(sort)[0];
+    const d = await api(usersApi(query, sort, page));
+    const form = `<form class="usearch" role="search" data-sort="${sort}"><span>${ico('search')}</span><input type="search" name="q" value="${esc(query)}" placeholder="חפש לפי שם משתמש" aria-label="חפש לפי שם משתמש" autocomplete="off"><button class="btn btn-primary" type="submit">חיפוש</button></form>`;
+    return { html: `<div class="wrap">${pageHead('חברי הקהילה', '')}${form}<div id="utabs">${usersTabs(query, sort)}</div><div id="ures" data-sort="${sort}">${usersResults(d, query, sort)}</div></div>`, title: 'משתמשים' };
   }
-  function usersResults(d, query) {
-    const total = query ? (d.matchCount != null ? d.matchCount : (d.users || []).length) : d.userCount;
-    const sub = query ? `${fmt(total)} תוצאות עבור "${T(query)}"` : `${fmt(total)} חברים`;
+  function usersResults(d, query, sort) {
+    const total = query ? (d.matchCount != null ? d.matchCount : (d.users || []).length) : (sort === 'online' ? (d.users || []).length : d.userCount);
+    const sub = query ? `${fmt(total)} תוצאות עבור "${T(query)}"` : `${fmt(total)} ${sort === 'online' ? 'מחוברים' : 'חברים'}`;
     const empty = (d.users || []).length ? '' : emptyState('לא נמצאו משתמשים', 'נסה שם אחר.');
-    return `<p class="muted ucount">${sub}</p>${empty}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users' + (query ? '?q=' + enc(query) : ''))}`;
+    return `<p class="muted ucount">${sub}</p>${empty}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, usersHash(query, sort, 1))}`;
   }
   // סינון מיידי בזמן הקלדה: מחליף רק את התוצאות, בלי לבנות מחדש את העמוד (כדי שהמקלדת תישאר בשדה)
   let usersTimer = null, usersSeq = 0;
   function liveUsers(input) {
     clearTimeout(usersTimer);
     usersTimer = setTimeout(async () => {
-      const query = input.value.trim(), seq = ++usersSeq;
+      const query = input.value.trim(), seq = ++usersSeq, box = $('#ures'), sort = (box && box.dataset.sort) || '';
       try {
-        const d = await api('/users' + (query ? '?query=' + enc(query) + '&searchBy=username' : ''));
-        const box = $('#ures'); if (seq !== usersSeq || !box || !document.body.contains(input)) return;
-        box.innerHTML = usersResults(d, query);
-        history.replaceState(null, '', '#/users' + (query ? '?q=' + enc(query) : ''));
+        const d = await api(usersApi(query, sort, 1));
+        if (seq !== usersSeq || !box || !document.body.contains(input)) return;
+        box.innerHTML = usersResults(d, query, sort);
+        const tb = $('#utabs'); if (tb) tb.innerHTML = usersTabs(query, sort);
+        history.replaceState(null, '', usersHash(query, sort, 1));
       } catch (e) { /* נשאיר את התוצאות הקודמות */ }
     }, 180);
   }
@@ -848,13 +871,137 @@
     return { html, title: 'נושא חדש' };
   }
 
+  /* ---------------- הגדרות חשבון ---------------- */
+  // נתונים: GET /api/user/<slug>/settings (כולל שדות הפרופיל). שמירה: PUT /api/v3/users/<uid> (פרופיל), .../settings (העדפות והתראות), .../password.
+  // שמירת העדפות שולחת את כל אובייקט ההגדרות הנוכחי עם השינויים, כמו שהפורום עצמו עושה (שדה חסר היה מתאפס).
+  const STABS = [['profile', 'פרופיל'], ['account', 'חשבון וסיסמה'], ['notifs', 'התראות'], ['prefs', 'העדפות ופרטיות']];
+  const NOTIF_HE = {
+    upvote: 'לייק על פוסט שלי', 'new-topic': 'נושא חדש ממשתמש שאני עוקב אחריו', 'new-topic-with-tag': 'נושא חדש בתגית שאני עוקב אחריה', 'new-topic-in-category': 'נושא חדש בקטגוריה שאני עוקב אחריה',
+    'new-reply': 'תגובה חדשה בנושא שאני עוקב אחריו', 'post-edit': 'עריכת פוסט בנושא שאני עוקב אחריו', follow: 'עוקב חדש', 'new-chat': 'הודעה פרטית חדשה', 'new-group-chat': 'הודעה בצ\'אט קבוצתי',
+    'new-public-chat': 'הודעה בצ\'אט ציבורי', 'group-invite': 'הזמנה לקבוצה', 'group-leave': 'עזיבת קבוצה', 'group-request-membership': 'בקשת הצטרפות לקבוצה', 'new-reward': 'פרס חדש', mention: 'אזכור (תיוג) שלי', reaction: 'תגובת אימוג\'י לפוסט שלי'
+  };
+  const NOTIF_MODES = [['none', 'ללא'], ['notification', 'התראה באתר'], ['email', 'מייל'], ['notificationemail', 'התראה ומייל']];
+  const UPV_HE = { all: 'על כל לייק', first: 'על הלייק הראשון בלבד', everyTen: 'כל 10 לייקים', threshold: 'בספים (1, 5, 10, 25…)', logarithmic: 'בקצב לוגריתמי (1, 10, 100…)', disabled: 'בלי התראות על לייקים' };
+  const DIGEST_HE = { off: 'כבוי', day: 'יומי', week: 'שבועי', biweek: 'פעם בשבועיים', month: 'חודשי' };
+  const sOpts = (list, cur) => list.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(cur) ? ' selected' : ''}>${esc(o[1])}</option>`).join('');
+  const sFld = (label, ctl, hint) => `<label class="sfld"><span>${label}</span>${ctl}${hint ? `<small class="muted">${hint}</small>` : ''}</label>`;
+  const sChk = (name, label, on) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>`;
+  async function vSettings(tab) {
+    if (!S.me) return { html: `<div class="wrap">${emptyState('נדרשת התחברות', 'התחבר כדי לערוך את הגדרות החשבון.')}</div>`, title: 'הגדרות' };
+    tab = STABS.some(t => t[0] === tab) ? tab : 'profile';
+    const d = await api(`/user/${enc(S.me.userslug)}/settings`, { fresh: true }); S._set = d;
+    const s = d.settings || {};
+    let body = '';
+    if (tab === 'profile') {
+      const bd = d.birthday && !isNaN(Date.parse(d.birthday)) ? new Date(d.birthday).toISOString().slice(0, 10) : '';
+      body = `<div class="spic">${avatar(d, 84)}<div><b>תמונת פרופיל</b>
+          ${d.allowProfileImageUploads ? `<div class="srow"><button type="button" class="btn btn-sec" data-act="picpick">החלפת תמונה</button><button type="button" class="btn btn-sec" data-act="picdefault">תמונת ברירת מחדל</button></div><input type="file" id="picFile" accept="${esc((d.allowedProfileImageExtensions || '.png,.jpg,.gif').replace(/\s/g, ''))}" hidden>
+          <small class="muted">${esc(d.allowedProfileImageExtensions || '')}${d.maximumProfileImageSize ? ' · עד ' + fmt(d.maximumProfileImageSize) + 'KB' : ''}</small>` : '<small class="muted">העלאת תמונה לא מופעלת בפורום.</small>'}</div></div>
+        <form class="form sform" data-sform="profile">
+          ${sFld('שם משתמש', `<input value="${esc(dec(d.username))}" readonly dir="auto">`, 'שם המשתמש אינו ניתן לשינוי.')}
+          ${sFld('שם מלא', `<input name="fullname" value="${esc(dec(d.fullname || ''))}" maxlength="70" dir="auto">`)}
+          ${sFld('תאריך לידה', `<input type="date" name="birthday" value="${bd}">`)}
+          ${d.allowAboutMe === false ? '' : sFld('קצת עליי', `<textarea name="aboutme" rows="4" maxlength="${d.maximumAboutMeLength || 1000}" dir="auto">${esc(dec(d.aboutme || ''))}</textarea>`)}
+          ${d.allowSignature === false || d.disableSignatures ? '' : sFld('חתימה', `<textarea name="signature" rows="3" maxlength="${d.maximumSignatureLength || 255}" dir="auto">${esc(dec(d.signature || ''))}</textarea>`, 'מוצגת מתחת לפוסטים שלך.')}
+          <div class="err" id="sErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">שמירה</button></div>
+        </form>`;
+    } else if (tab === 'account') {
+      body = `<form class="form sform" data-sform="account-info">
+          ${sFld('אימייל', `<input value="${esc(d.email || '')}" readonly dir="ltr">`, d['email:disableEdit'] ? 'שינוי אימייל אינו זמין כאן. אפשר לפנות למנהלי הפורום.' : 'לשינוי אימייל השתמש ב"עוד הגדרות בפורום המלא".')}
+        </form>
+        ${d.canChangePassword === false ? '<p class="muted">החלפת סיסמה אינה זמינה לחשבון הזה (למשל התחברות עם Google).</p>' : `<form class="form sform" data-sform="password" autocomplete="off">
+          <h3 class="vilna">החלפת סיסמה</h3>
+          ${sFld('הסיסמה הנוכחית', '<input type="password" name="cur" autocomplete="current-password" required>')}
+          ${sFld('סיסמה חדשה', `<input type="password" name="pw" autocomplete="new-password" minlength="${S.cfg.minimumPasswordLength || 8}" required>`, `לפחות ${S.cfg.minimumPasswordLength || 8} תווים.`)}
+          ${sFld('אימות הסיסמה החדשה', '<input type="password" name="pw2" autocomplete="new-password" required>')}
+          <div class="err" id="sErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">החלפת סיסמה</button></div>
+        </form>`}`;
+    } else if (tab === 'notifs') {
+      const rows = (d.notificationSettings || []).map(n => { const k = String(n.name).replace(/^notificationType_/, ''); return sFld(NOTIF_HE[k] || esc(k), `<select name="${esc(n.name)}">${sOpts(NOTIF_MODES, s[n.name] || n.value)}</select>`); }).join('');
+      body = `<form class="form sform" data-sform="settings">
+          <p class="muted">לכל סוג אירוע אפשר לבחור: התראה באתר (מופיעה בפעמון ובהתראות Windows של התוכנה), מייל, שניהם או כלום.</p>
+          <div class="sgrid">${rows}</div>
+          ${sFld('התראות על לייקים', `<select name="upvoteNotifFreq">${sOpts((d.upvoteNotifFreq || []).map(o => [o.name, UPV_HE[o.name] || o.name]), s.upvoteNotifFreq)}</select>`)}
+          ${sFld('תקציר במייל', `<select name="dailyDigestFreq">${sOpts((d.dailyDigestFreqOptions || []).map(o => [o.value, DIGEST_HE[o.value] || o.value]), s.dailyDigestFreq)}</select>`)}
+          ${sChk('hideReadNotifications', 'להסתיר התראות שנקראו', s.hideReadNotifications)}
+          <div class="err" id="sErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">שמירה</button></div>
+        </form>`;
+    } else {
+      body = `<form class="form sform" data-sform="settings">
+          ${sFld('שפת הפורום', `<select name="userLang">${sOpts((d.languages || []).map(l => [l.code, l.name]), s.userLang)}</select>`)}
+          <fieldset class="nset"><legend>פרטיות</legend>
+            ${sChk('showemail', 'להציג את האימייל שלי לאחרים', s.showemail)}
+            ${sChk('showfullname', 'להציג את השם המלא שלי לאחרים', s.showfullname)}
+            ${sChk('disableIncomingChats', 'לחסום הודעות פרטיות נכנסות', s.disableIncomingChats)}
+          </fieldset>
+          <fieldset class="nset"><legend>מעקב אוטומטי אחרי נושאים</legend>
+            ${sChk('followTopicsOnCreate', 'לעקוב אחרי נושאים שפתחתי', s.followTopicsOnCreate)}
+            ${sChk('followTopicsOnReply', 'לעקוב אחרי נושאים שהגבתי בהם', s.followTopicsOnReply)}
+          </fieldset>
+          <div class="err" id="sErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">שמירה</button></div>
+        </form>`;
+    }
+    const tabs = `<div class="tabs">${STABS.map(t => `<a class="${t[0] === tab ? 'on' : ''}" href="#/settings/${t[0]}">${t[1]}</a>`).join('')}</div>`;
+    const foot = `<p class="muted sfoot"><a data-act="usettings" href="${BASE}/user/${enc(S.me.userslug)}/settings" target="_blank" rel="noopener">עוד הגדרות בפורום המלא</a> (אימות דו-שלבי, חיבורים פעילים, מחיקת חשבון ועוד)${HOST ? ' · <a href="#" data-act="hostset">הגדרות התוכנה (התראות Windows)</a>' : ''}</p>`;
+    return { html: `<div class="wrap narrow">${pageHead('הגדרות חשבון', T(S.me.displayname || S.me.username))}${tabs}<div class="card scard">${body}</div>${foot}</div>`, title: 'הגדרות חשבון' };
+  }
+  async function saveSettingsForm(f) {
+    const kind = f.dataset.sform, err = $('#sErr', f), btn = $('button[type=submit]', f), d = S._set || {}, uid = S.me.uid;
+    if (kind === 'account-info') return;
+    const fail = m => { if (err) { err.textContent = m; err.hidden = false; } else toast(m, 'err'); };
+    if (err) err.hidden = true;
+    btn.disabled = true; let saved = null;
+    try {
+      if (kind === 'profile') {
+        const body = { fullname: f.fullname.value.trim(), birthday: f.birthday.value };
+        if (f.aboutme) body.aboutme = f.aboutme.value.trim();
+        if (f.signature) body.signature = f.signature.value.trim();
+        await write('PUT', `/users/${uid}`, body);
+        await loadSession(); updateUserBox();
+      } else if (kind === 'password') {
+        if (f.pw.value !== f.pw2.value) throw new Error('הסיסמאות החדשות אינן זהות.');
+        await write('PUT', `/users/${uid}/password`, { currentPassword: f.cur.value, newPassword: f.pw.value });
+        f.reset();
+      } else if (kind === 'settings') {
+        const merged = Object.assign({}, d.settings);
+        $$('select, input[type=checkbox]', f).forEach(el => { if (!el.name) return; merged[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+        // השרת דורש רשימות כמחרוזת JSON, ומתג כ-1/0 (true/false נקראים אצלו כ"כבוי"); רשימות המשתמשים המורחבות מגיעות לקריאה בלבד
+        const payload = Object.assign({}, merged);
+        Object.keys(payload).forEach(k => { const v = payload[k]; if (/Users$/.test(k)) delete payload[k]; else if (Array.isArray(v)) payload[k] = JSON.stringify(v); else if (typeof v === 'boolean') payload[k] = v ? 1 : 0; });
+        await write('PUT', `/users/${uid}/settings`, { settings: payload }); saved = merged;
+      }
+      cache.clear(); toast('נשמר', 'ok');
+      if (saved) S._set.settings = saved;
+    } catch (x) { fail(x.message || 'השמירה נכשלה.'); }
+    btn.disabled = false;
+  }
+  async function uploadPicture(file) {
+    const d = S._set || {}; if (!file) return;
+    if (d.maximumProfileImageSize && file.size > d.maximumProfileImageSize * 1024) { toast('התמונה גדולה מדי (עד ' + fmt(d.maximumProfileImageSize) + 'KB)', 'err'); return; }
+    toast('מעלה תמונה…');
+    try {
+      const fd = new FormData(); fd.append('files[]', file, file.name);
+      const r = await fetch(`${BASE}/api/user/${enc(S.me.userslug)}/uploadpicture`, { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': S.csrf, Accept: 'application/json' }, body: fd });
+      let j = null; try { j = await r.json(); } catch (x) { /* */ }
+      if (!r.ok) throw new Error((j && j.status && j.status.message) || 'העלאת התמונה נכשלה');
+      const list = j && j.response !== undefined ? j.response : j, item = Array.isArray(list) ? list[0] : list;
+      if (item && item.url) { try { await write('PUT', `/users/${S.me.uid}/picture`, { type: 'uploaded', url: item.url }); } catch (x) { /* ייתכן שהשרת כבר קבע אותה */ } }
+      cache.clear(); await loadSession(); updateUserBox(); toast('התמונה עודכנה', 'ok'); route(true);
+    } catch (x) { toast(x.message || 'העלאת התמונה נכשלה', 'err'); }
+  }
+  async function defaultPicture() {
+    try { await write('PUT', `/users/${S.me.uid}/picture`, { type: 'default' }); cache.clear(); await loadSession(); updateUserBox(); toast('הוחזרה תמונת ברירת המחדל', 'ok'); route(true); }
+    catch (x) { toast(x.message || 'הפעולה נכשלה', 'err'); }
+  }
+
   /* ---------------- אחרי רינדור ---------------- */
   function afterRender(a) {
+    if (a === 'topic' && S._toEnd) { S._toEnd = false; S._focusIdx = null; scrollTo({ top: 1e7, behavior: 'instant' }); setTimeout(() => scrollTo({ top: 1e7, behavior: 'instant' }), 500); }
     if (a === 'topic' && S._focusIdx != null) {
       const el = $(`.post[data-idx="${S._focusIdx}"]`); S._focusIdx = null;
       if (el) { el.scrollIntoView({ block: 'start', behavior: 'instant' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
     }
-    if (a === 'topic') { setTimeout(trackRead, 800); setTimeout(initTopicScroll, 400); tbarSync(); }
+    if (a === 'topic') { setTimeout(trackRead, 800); setTimeout(initTopicScroll, 400); tbarSync(); tdownSync(); }
     if (a === 'chat') {
       renderMsgs(false); initReceipts(b);
       const m = $('#msgs');
@@ -1182,9 +1329,10 @@
             <button type="button" class="tbb" data-fmt="link" title="קישור" aria-label="קישור">${ico('link')}</button>
             <i class="tsep"></i>
             <button type="button" class="tbb" data-act="emoji" title="אימוג'י" aria-label="אימוג'י">${ico('smile')}</button>
-            <button type="button" class="tbb" data-act="attach" title="צרף קובץ או תמונה" aria-label="צרף קובץ או תמונה">${ico('clip')}</button>
-            <input type="file" id="chatFile" multiple hidden>          </div>
-          <div class="cin"><textarea id="chatText" rows="1" placeholder="כתוב הודעה…" aria-label="הודעה"></textarea><button class="btn btn-primary sendbtn" type="submit" title="שלח" aria-label="שלח">${ico('send')}</button></div>
+            <input type="file" id="chatFile" multiple hidden>
+          </div>
+          <div class="upl" id="chatUpl"></div>
+          <div class="cin"><textarea id="chatText" rows="1" placeholder="כתוב הודעה…" aria-label="הודעה"></textarea><button type="button" class="tbb attachbtn" data-act="attach" title="צרף קובץ או תמונה" aria-label="צרף קובץ או תמונה">${ico('clip')}</button><button class="btn btn-primary sendbtn" type="submit" title="שלח" aria-label="שלח">${ico('send')}</button></div>
           ${emojiPanel()}
         </form>` : '<div class="card gate">אין אפשרות להשיב בשיחה הזו.</div>'}
       </div>`;
@@ -1279,16 +1427,33 @@
     ta.focus(); ta.setSelectionRange(s0 + text.length, s0 + text.length);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   }
+  // העלאה עם התקדמות: XMLHttpRequest (ל-fetch אין אירוע התקדמות בהעלאה)
+  function xhrUpload(url, fd, headers, onProg, reg) {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest(); x.open('POST', url); x.withCredentials = true;
+      Object.keys(headers).forEach(k => x.setRequestHeader(k, headers[k]));
+      x.upload.onprogress = e => { if (e.lengthComputable) onProg(e.loaded / e.total); };
+      x.onload = () => res({ ok: x.status >= 200 && x.status < 300, text: x.responseText });
+      x.onerror = () => rej(new Error('ההעלאה נכשלה, בדוק את החיבור'));
+      x.onabort = () => rej(new Error('ההעלאה בוטלה'));
+      reg(x); x.send(fd);
+    });
+  }
   async function uploadFiles(files, ta) {
     if (S.cfg && S.cfg.allowFileUploads === false) { toast('העלאת קבצים לא מופעלת בפורום', 'err'); return; }
+    const form = ta && ta.closest('form'), box = form && $('.upl', form);
     for (const f of Array.from(files)) {
       const max = S.cfg && S.cfg.maximumFileSize; // בק"ב
       if (max && f.size > max * 1024) { toast('הקובץ "' + f.name + '" גדול מדי (עד ' + fmt(max) + 'KB)', 'err'); continue; }
-      toast('מעלה: ' + f.name);
+      // שורת התקדמות מיידית (בצ'אט), כדי שיהיה ברור שההעלאה התחילה; בעורכים אחרים מוצגת הודעה קצרה
+      let chip = null;
+      if (box) { chip = document.createElement('div'); chip.className = 'upi'; chip.innerHTML = `<span class="upn">${esc(f.name)}</span><span class="upb"><i></i></span><span class="upp">0%</span><button type="button" class="iconbtn" data-act="upcancel" title="בטל" aria-label="בטל העלאה">${ico('x')}</button>`; box.appendChild(chip); }
+      else toast('מעלה: ' + f.name);
+      const prog = r => { if (!chip) return; $('.upb i', chip).style.width = Math.round(r * 100) + '%'; $('.upp', chip).textContent = (r >= 1 ? 'מעבד…' : Math.round(r * 100) + '%'); };
       try {
         const fd = new FormData(); fd.append('files[]', f, f.name);
-        const r = await fetch(BASE + '/api/post/upload', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': S.csrf, Accept: 'application/json' }, body: fd });
-        let j = null; try { j = await r.json(); } catch (x) { /* */ }
+        const r = await xhrUpload(BASE + '/api/post/upload', fd, { 'x-csrf-token': S.csrf, Accept: 'application/json' }, prog, x => { if (chip) chip._x = x; });
+        let j = null; try { j = JSON.parse(r.text); } catch (x) { /* */ }
         if (!r.ok) throw new Error((j && j.status && j.status.message) || (j && j.error) || 'ההעלאה נכשלה');
         let list = j && j.response !== undefined ? j.response : j;
         if (list && list.images) list = list.images;
@@ -1296,7 +1461,9 @@
         if (!item || !item.url) throw new Error('ההעלאה נכשלה');
         const isImg = /^image\//.test(f.type);
         insertText(ta, (ta.value && !/\s$/.test(ta.value) ? ' ' : '') + (isImg ? '!' : '') + '[' + (item.name || f.name) + '](' + item.url + ')\n');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
       } catch (x) { toast(x.message || 'ההעלאה נכשלה', 'err'); }
+      if (chip) chip.remove();
     }
   }
   function closeEmoji() { const p = $('#emojiPan'); if (p) p.hidden = true; }
@@ -1461,7 +1628,18 @@
   // שם הנושא בסרגל הנעוץ מוצג רק אחרי שהכותרת הגדולה נגללה החוצה (כדי שלא יהיה כפול)
   function tbarSync() { const h = $('.thead'), b = $('.tbar'); if (h && b) b.classList.toggle('atop', h.getBoundingClientRect().bottom > (parseFloat(getComputedStyle(b).top) || 0)); }
   let lastY = 0;
-  addEventListener('scroll', () => { tbarSync(); const up = scrollY < lastY; lastY = scrollY; if (S._tp && location.hash.startsWith('#/topic/')) topicEdges(up || scrollY < 300); }, { passive: true });
+  // חץ "לסוף השרשור": מופיע כשהסוף רחוק (או שעוד לא נטענו כל העמודים), ומדלג לשם בלחיצה אחת
+  function tdownSync() {
+    const b = $('#tDown'); if (!b) return;
+    const tp = S._tp, far = document.documentElement.scrollHeight - (scrollY + innerHeight) > 600 || (tp && tp.hi < tp.count);
+    b.hidden = !far;
+  }
+  function topicToEnd() {
+    const tp = S._tp; if (!tp) return;
+    if (tp.hi < tp.count) { S._toEnd = true; location.hash = `#/topic/${tp.tid}/${enc(tp.slug)}?page=${tp.count}`; }
+    else scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+  addEventListener('scroll', () => { tbarSync(); tdownSync(); const up = scrollY < lastY; lastY = scrollY; if (S._tp && location.hash.startsWith('#/topic/')) topicEdges(up || scrollY < 300); }, { passive: true });
 
   let topicPolling = false;
   // בודק פוסטים חדשים בסוף הנושא. אם המשתמש כבר בסוף, מוסיפים אותם מיד; אחרת רק מעדכנים את המונה
@@ -1508,6 +1686,14 @@
     let best = 0;
     $$('.post[data-idx]').forEach(p => { const r = p.getBoundingClientRect(); if (r.top < innerHeight * 0.85) best = Math.max(best, +p.dataset.idx + 1); });
     if (best) reportRead(d.tid, best);
+    // הגענו לפוסט האחרון של הנושא: מסמנים את כולו כנקרא בשרת, כדי שלא יישאר ב"לא נקראו"
+    const tp = S._tp;
+    if (best && d.postcount && best >= d.postcount && tp && tp.hi >= tp.count) markTopicRead(d.tid, d.postcount);
+  }
+  const markedRead = new Set();
+  async function markTopicRead(tid, count) {
+    const key = tid + ':' + count; if (markedRead.has(key)) return; markedRead.add(key);
+    try { await sio.emit('topics.markAsRead', [+tid]); cache.clear(); refreshUnreadTopics(); } catch (e) { markedRead.delete(key); }
   }
   let trackT = 0;
   addEventListener('scroll', () => { if (!location.hash.startsWith('#/topic/')) return; clearTimeout(trackT); trackT = setTimeout(trackRead, 1200); }, { passive: true });
@@ -1534,6 +1720,10 @@
         const d = String(e.data || '');
         if (d === 'max' || d === 'normal') document.documentElement.classList.toggle('maxed', d === 'max');
         else if (d.startsWith('cfg:')) { const a = d.slice(4).split(','); HCFG.notify = a[0] === '1'; HCFG.autostart = a[1] === '1'; HCFG.tray = a[2] === '1'; syncHostSettings(); }
+        else if (d === 'uiupdated') { // הממשק עודכן ברקע: לא קוטעים, מציעים לרענן
+          const el = document.createElement('div'); el.className = 'toast ok'; el.style.cursor = 'pointer'; el.textContent = 'עודכן הממשק. לחץ כאן לרענון, או שייטען בפעם הבאה שתפתח את התוכנה.';
+          el.onclick = () => location.reload(); $('#toasts').appendChild(el); setTimeout(() => el.remove(), 30000);
+        }
         else if (d.startsWith('go:')) { // לחיצה על התראת Windows: פותחים את היעד בתוך האפליקציה
           const p = d.slice(3), l = internalLink(p.startsWith(BASE) ? p : BASE + (p[0] === '/' ? '' : '/') + p);
           if (l) goInternal(l);
@@ -1566,14 +1756,14 @@
   function mentionClose() { const b = $('#mbox'); if (b) b.remove(); mention.list = []; mention.ta = null; clearTimeout(mention.timer); mention.seq++; }
   function mentionQuery(ta) {
     const pos = ta.selectionStart; if (pos == null || pos !== ta.selectionEnd) return null;
-    const m = ta.value.slice(0, pos).match(/(^|[\s(])@([^\s@]{1,30})$/);
+    const m = ta.value.slice(0, pos).match(/(^|[\s(])@([^\s@]{0,30})$/);
     return m ? { q: m[2], start: pos - m[2].length - 1, end: pos } : null;
   }
   function mentionRender() {
     let b = $('#mbox'); const ta = mention.ta; if (!ta) return;
     if (!mention.list.length) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('div'); b.id = 'mbox'; b.className = 'mbox'; b.setAttribute('role', 'listbox'); document.body.appendChild(b); }
-    b.innerHTML = mention.list.map((u, i) => `<button type="button" role="option" class="mitem ${i === mention.idx ? 'on' : ''}" data-i="${i}">${avatar(u, 26)}<span><b>${T(u.displayname || u.username)}</b>${u.userslug && u.userslug !== u.username ? `<small dir="ltr">@${esc(u.userslug)}</small>` : ''}</span></button>`).join('');
+    b.innerHTML = mention.list.map((u, i) => `<button type="button" role="option" class="mitem ${i === mention.idx ? 'on' : ''}" data-i="${i}">${avatar(u, 26)}<span><b>${T(u.displayname || u.username)}</b>${u.userslug && u.userslug !== u.username ? `<small dir="ltr">@${esc(u.userslug)}</small>` : ''}${u._op ? '<em class="optag">פותח הנושא</em>' : ''}</span></button>`).join('');
     const r = ta.getBoundingClientRect(), h = b.offsetHeight, w = Math.min(320, innerWidth - 16);
     b.style.width = w + 'px';
     b.style.left = Math.max(8, Math.min(r.left + r.width - w, innerWidth - w - 8)) + 'px';
@@ -1588,22 +1778,37 @@
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     mentionClose();
   }
+  // משתתפי הנושא הפתוח, מסוננים לפי מה שהוקלד אחרי ה-@. פותח הנושא תמיד ראשון, ואחריו מי שכתב לאחרונה
+  function topicPeople(q) {
+    if (!S._ppl || !S.me || !/^#\/topic\//.test(location.hash)) return [];
+    const ql = q.toLowerCase(), op = S._opUid;
+    return Array.from(S._ppl.values()).filter(u => u.userslug && u.uid !== S.me.uid)
+      .filter(u => !ql || String(u.username || '').toLowerCase().includes(ql) || dec(u.displayname || '').toLowerCase().includes(ql))
+      .sort((a, b) => (b.uid === op) - (a.uid === op) || b._last - a._last)
+      .map(u => Object.assign({}, u, { _op: u.uid === op }));
+  }
   function mentionUpdate(ta) {
     const mq = mentionQuery(ta);
     if (!mq || !S.me) { mentionClose(); return; }
+    const local = topicPeople(mq.q);
+    if (!mq.q && !local.length) { mentionClose(); return; } // "@" לבד: מציעים רק משתתפי נושא
     mention.ta = ta; clearTimeout(mention.timer);
+    mention.list = local.slice(0, 8); mention.idx = 0; mentionRender(); // מציגים מיד את משתתפי הנושא, בלי לחכות לרשת
+    if (!mq.q) return;
     mention.timer = setTimeout(async () => {
       const seq = ++mention.seq;
       try {
         const d = await api('/users?query=' + enc(mq.q) + '&searchBy=username');
         if (seq !== mention.seq || mention.ta !== ta || !mentionQuery(ta)) return;
-        const q = mq.q.toLowerCase();
-        mention.list = (d.users || []).filter(u => u.userslug && (!S.me || u.uid !== S.me.uid)).sort((a, b) => {
+        const q = mq.q.toLowerCase(), have = new Set(local.map(u => u.uid));
+        const rest = (d.users || []).filter(u => u.userslug && !have.has(u.uid) && (!S.me || u.uid !== S.me.uid)).sort((a, b) => {
           const pa = String(a.username).toLowerCase().startsWith(q) ? 0 : 1, pb = String(b.username).toLowerCase().startsWith(q) ? 0 : 1;
           return pa - pb || (b.postcount || 0) - (a.postcount || 0);
-        }).slice(0, 6);
-        mention.idx = 0; mentionRender();
-      } catch (e) { mentionClose(); }
+        });
+        const keep = mention.list[mention.idx];
+        mention.list = local.concat(rest).slice(0, 8);
+        const ki = keep ? mention.list.findIndex(u => u.uid === keep.uid) : -1; mention.idx = ki >= 0 ? ki : 0; mentionRender();
+      } catch (e) { /* נשארים עם משתתפי הנושא */ }
     }, 150);
   }
   document.addEventListener('input', e => { if (e.target.matches && e.target.matches(MENTION_TA)) mentionUpdate(e.target); });
@@ -1644,10 +1849,16 @@
       else if (act === 'umenu') {
         e.stopPropagation();
         if ($('#pop')) { closePop(); return; }
-        popover(el, `<a class="pop-i" href="#/user/${enc(S.me.userslug)}">${ico('user')}הפרופיל שלי</a><a class="pop-i" href="${BASE}/user/${enc(S.me.userslug)}/settings" target="_blank" rel="noopener">${ico('star')}הגדרות חשבון</a>${HOST ? `<button class="pop-i" data-act="hostset">${ico('star')}הגדרות התוכנה</button>` : ''}<button class="pop-i" data-act="logout">${ico('out')}התנתקות</button>`);
+        popover(el, `<a class="pop-i" href="#/user/${enc(S.me.userslug)}">${ico('user')}הפרופיל שלי</a><a class="pop-i" href="#/settings">${ico('star')}הגדרות חשבון</a>${HOST ? `<button class="pop-i" data-act="hostset">${ico('star')}הגדרות התוכנה</button>` : ''}<button class="pop-i" data-act="logout">${ico('out')}התנתקות</button>`);
       }
+      else if (act === 'tend') topicToEnd();
+      else if (act === 'picpick') { const fi = $('#picFile'); if (fi) fi.click(); }
+      else if (act === 'picdefault') defaultPicture();
+      else if (act === 'usettings') { if (HOST) { e.preventDefault(); closePop(); location.href = el.href; } } // באפליקציה נפתח בתוך החלון (עם ההתחברות), בדפדפן בלשונית חדשה
+      else if (act === 'upcancel') { const c = el.closest('.upi'); if (c && c._x) c._x.abort(); }
       else if (act === 'logout') { closePop(); logout(); }
-      else if (act === 'hostset') { closePop(); hostSettings(); }
+      else if (act === 'notifpull') pullNotifFromForum(true).then(ok => toast(ok ? 'ההגדרות נטענו מהפורום' : 'הטעינה נכשלה', ok ? 'ok' : 'err'));
+      else if (act === 'hostset') { e.preventDefault(); closePop(); hostSettings(); }
       else if (act === 'hosttest') hostMsg('notifytest');
       else if (act === 'chat') startChat(el.dataset.uid, el);
       else if (act === 'emoji') { const p = $('#emojiPan'); if (p) p.hidden = !p.hidden; }
@@ -1693,11 +1904,15 @@
   document.addEventListener('input', e => { const t = e.target; if (t.id === 'chatText') { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; } });
   document.addEventListener('input', e => { if (e.target.id === 'csearch') filterRooms(e.target.value); if (e.target.matches && e.target.matches('textarea.edta')) refreshPreview(e.target.form); if (e.target.id === 'quickText') { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 200) + 'px'; } });
   document.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('edcolor')) { const f = e.target.closest('form'), ta = $('textarea', f); if (f._sel) ta.setSelectionRange(f._sel[0], f._sel[1]); ED_FMT.color = ['%(' + e.target.value + ')[', ']', 'טקסט צבעוני']; applyFmt(ta, 'color'); } });
-  document.addEventListener('change', e => { const t = e.target; if (t.id === 'chatFile' || (t.classList && t.classList.contains('edfile'))) { uploadFiles(t.files, edTa(t)); t.value = ''; } });
+  document.addEventListener('change', e => { const t = e.target; if (t.id === 'picFile') { uploadPicture(t.files[0]); t.value = ''; return; } if (t.id === 'chatFile' || (t.classList && t.classList.contains('edfile'))) { uploadFiles(t.files, edTa(t)); t.value = ''; } });
   document.addEventListener('paste', e => { if ((e.target.id === 'chatText' || (e.target.matches && e.target.matches('textarea.edta'))) && e.clipboardData && e.clipboardData.files && e.clipboardData.files.length) { e.preventDefault(); uploadFiles(e.clipboardData.files, e.target); } });
   document.addEventListener('dragover', e => { if (e.target.closest && e.target.closest('.cpane, .composer') && (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'))) e.preventDefault(); });
   document.addEventListener('drop', e => { const h = e.target.closest && e.target.closest('.cpane, .composer'); if (h && e.dataTransfer && e.dataTransfer.files.length) { const ta = $('textarea:not([hidden])', h) || $('textarea', h); if (ta) { e.preventDefault(); uploadFiles(e.dataTransfer.files, ta); } } });
-  document.addEventListener('submit', e => { if (e.target.id === 'chatForm') { e.preventDefault(); sendChat(e.target); } });
+  document.addEventListener('submit', e => {
+    if (e.target.id === 'chatForm') { e.preventDefault(); sendChat(e.target); }
+    else if (e.target.dataset && e.target.dataset.sform) { e.preventDefault(); saveSettingsForm(e.target); }
+    else if (e.target.classList && e.target.classList.contains('usearch')) { e.preventDefault(); location.hash = usersHash(e.target.q.value.trim(), e.target.dataset.sort || '', 1); }
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatText') { e.preventDefault(); sendChat(e.target.form); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'i') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.key === 'b' ? 'bold' : 'italic'); } });
@@ -1728,6 +1943,21 @@
   const NLABEL = { chat: 'הודעה פרטית חדשה', mention: 'אזכור חדש', reply: 'תגובה חדשה', like: 'לייק חדש', topic: 'נושא חדש', follow: 'עוקב חדש', other: 'התראה חדשה' };
   const NCFG = Object.assign({ chat: 1, mention: 1, reply: 1, topic: 1, follow: 1, like: 0, other: 1, preview: 1 }, (() => { try { return JSON.parse(localStorage.getItem('otz-notif')) || {}; } catch (e) { return {}; } })());
   const nOn = k => !!HCFG.notify && !!NCFG[k];
+  // שאיבת ההגדרות הקיימות מהפורום: סוג התראה פעיל אם לפחות אחד מסוגי הפורום המתאימים אינו "ללא" (לייקים: גם לא "בלי התראות")
+  const N_FORUM = { chat: ['new-chat', 'new-group-chat', 'new-public-chat'], mention: ['mention'], reply: ['new-reply', 'post-edit'], like: ['upvote', 'reaction'], topic: ['new-topic', 'new-topic-with-tag', 'new-topic-in-category'], follow: ['follow'] };
+  async function pullNotifFromForum(force) {
+    if (!S.me || (!force && localStorage.getItem('otz-notif'))) return false;
+    try {
+      const d = await api('/user/' + enc(S.me.userslug) + '/settings', { fresh: true }), st = d.settings || {};
+      Object.keys(N_FORUM).forEach(k => {
+        const vals = N_FORUM[k].map(t => st['notificationType_' + t]).filter(v => v !== undefined);
+        if (vals.length) NCFG[k] = vals.some(v => v !== 'none') && !(k === 'like' && st.upvoteNotifFreq === 'disabled') ? 1 : 0;
+      });
+      localStorage.setItem('otz-notif', JSON.stringify(NCFG));
+      syncHostSettings();
+      return true;
+    } catch (x) { return false; }
+  }
   function nKind(type) {
     const t = String(type || '');
     if (/chat/.test(t)) return 'chat';
@@ -1770,7 +2000,7 @@
       ${row('autostart', 'הפעלה אוטומטית עם Windows (ברקע, במגש המערכת)')}
       ${row('tray', 'סגירת החלון ממשיכה לפעול ברקע, כדי שההתראות יימשכו')}
       <p class="muted">לא מתריעים כשהחלון פתוח ופעיל. כדי לצאת לגמרי, לחץ על סמל התוכנה במגש המערכת ובחר "יציאה".</p>
-      <button type="button" class="btn btn-sec" data-act="hosttest">שלח התראת בדיקה</button>
+      <div class="srow"><button type="button" class="btn btn-sec" data-act="hosttest">שלח התראת בדיקה</button>${S.me ? '<button type="button" class="btn btn-sec" data-act="notifpull">טען מהגדרות הפורום</button>' : ''}</div>
     </div>`, 'dlg-sm');
     syncHostSettings();
   }

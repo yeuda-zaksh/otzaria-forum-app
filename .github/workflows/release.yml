@@ -1,6 +1,7 @@
 # פרסום גרסה חדשה: מריצים ידנית מלשונית Actions, בוחרים מספר גרסה, והתהליך בונה את ההתקנה,
 # מעלה את המספר ב-host/version.cs (commit ל-main) ומפרסם GitHub Release עם התגית v<מספר>
-# והקובץ OtzariaForum-Setup.exe. האפליקציות המותקנות מזהות אותו ומציעות עדכון.
+# והקובץ OtzariaForum-Setup.exe, וגם OtzariaForum-UI.zip (הממשק לבד). אפליקציות מותקנות מעדכנות את הממשק בשקט
+# מה-ZIP (כל עוד לא נדרשת מעטפת חדשה יותר), ומציעות עדכון מלא רק כשצריך. סימון ui_only מפרסם רק את ה-ZIP.
 name: פרסום גרסה
 
 on:
@@ -14,6 +15,11 @@ on:
         description: 'מה חדש בגרסה (לא חובה; אם ריק נוצר אוטומטית מה-commits)'
         required: false
         type: string
+      ui_only:
+        description: 'עדכון ממשק בלבד (בלי exe ובלי מתקין): האפליקציות המותקנות מקבלות אותו בשקט. מתאים כשלא השתנה host/host.cs'
+        required: false
+        type: boolean
+        default: false
       prerelease:
         description: 'סימון כגרסת ניסיון (האפליקציות לא יציעו אותה לעדכון)'
         required: false
@@ -61,7 +67,9 @@ jobs:
 
       - name: בנייה
         shell: pwsh
-        run: .\build.ps1 -Version '${{ inputs.version }}'
+        run: |
+          if ('${{ inputs.ui_only }}' -eq 'true') { .\build.ps1 -UiOnly -Version '${{ inputs.version }}' }
+          else { .\build.ps1 -Version '${{ inputs.version }}' }
 
       - name: עדכון המספר ב-main
         shell: pwsh
@@ -84,9 +92,11 @@ jobs:
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
           PRERELEASE: ${{ inputs.prerelease }}
+          UI_ONLY: ${{ inputs.ui_only }}
         run: |
           $sha = (git rev-parse HEAD).Trim()
-          $ra = @("v$($env:VERSION)", 'release\OtzariaForum-Setup.exe', '--target', $sha, '--title', "גרסה $($env:VERSION)")
+          $files = if ($env:UI_ONLY -eq 'true') { @('release\OtzariaForum-UI.zip') } else { @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip') }
+          $ra = @("v$($env:VERSION)") + $files + @('--target', $sha, '--title', "גרסה $($env:VERSION)")
           if ($env:NOTES) { $ra += @('--notes', $env:NOTES) } else { $ra += '--generate-notes' }
           if ($env:PRERELEASE -eq 'true') { $ra += '--prerelease' }
           gh release create @ra

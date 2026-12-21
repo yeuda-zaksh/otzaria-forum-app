@@ -5,6 +5,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -55,6 +56,16 @@ namespace OtzariaForum
         string baseDir, appDir, userDir, selftest;
         bool selftestStarted;
         bool inAuth; // בתהליך התחברות עם Google
+        bool inSettings; // בדף הגדרות החשבון של הפורום (בתוך החלון)
+
+        // פס עליון בדף ההגדרות: חזרה לאפליקציה, גרירת החלון וכפתורי חלון (בדף הפורום אין לנו את סרגל הכותרת של הממשק)
+        const string SettingsBarJs = @"(function(){if(document.getElementById('otzbar'))return;var b=document.createElement('div');b.id='otzbar';b.dir='rtl';
+b.style.cssText='position:fixed;top:0;left:0;right:0;height:44px;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:0 10px;background:#f6e9dc;color:#3a2610;font:600 14px Segoe UI,Arial;border-bottom:1px solid #d9c3a8';
+function btn(t,m,w){var x=document.createElement('button');x.textContent=t;x.style.cssText='border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:6px 12px;border-radius:8px;'+(w||'');x.onmouseenter=function(){x.style.background='rgba(0,0,0,.08)'};x.onmouseleave=function(){x.style.background='transparent'};x.onclick=function(){chrome.webview.postMessage(m)};return x}
+var back=btn('→ חזרה לפורום אוצריא','home','background:#805610;color:#fff');b.appendChild(back);
+var t=document.createElement('span');t.textContent='הגדרות חשבון';t.style.cssText='flex:1;padding:0 10px;opacity:.8';t.onmousedown=function(e){if(e.button===0)chrome.webview.postMessage('drag')};b.appendChild(t);
+b.appendChild(btn('—','min'));b.appendChild(btn('☐','max'));b.appendChild(btn('✕','close'));
+document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})();";
 
         /* ---------------- מגש מערכת, התראות והפעלה עם Windows ---------------- */
         // האפליקציה יכולה להמשיך לרוץ ברקע (סמל במגש) ולהציג התראות Windows על התראות והודעות חדשות.
@@ -64,7 +75,7 @@ namespace OtzariaForum
         NotifyIcon tray;
         ToolStripMenuItem miNotify, miAutostart, miTray;
         bool optNotify = true, optTray = true, trayTipShown;
-        bool quitting, background, startMaximized, startedHidden, updatePending;
+        bool uiStale; bool quitting, background, startMaximized, startedHidden, updatePending;
         Rectangle intendedBounds;
         string pendingPath = "";
         EventWaitHandle showEvent;
@@ -121,7 +132,7 @@ namespace OtzariaForum
         void InitTray()
         {
             tray = new NotifyIcon();
-            try { tray.Icon = new Icon(Path.Combine(baseDir, "icon.ico"), SystemInformation.SmallIconSize); } catch (Exception) { tray.Icon = Icon ?? SystemIcons.Application; }
+            try { tray.Icon = new Icon(Icon.ExtractAssociatedIcon(Application.ExecutablePath), SystemInformation.SmallIconSize); } catch (Exception) { tray.Icon = Icon ?? SystemIcons.Application; }
             tray.Text = "פורום אוצריא";
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.RightToLeft = RightToLeft.Yes;
@@ -199,6 +210,7 @@ namespace OtzariaForum
             {
                 SetMemoryLow(false);
                 if (updatePending) { updatePending = false; var ignored = CheckForUpdateAsync(); }
+                if (uiStale) { uiStale = false; try { web.CoreWebView2.Reload(); } catch (Exception) { } }
                 if (!Visible) Show();
                 if (WindowState == FormWindowState.Minimized) WindowState = lastState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
                 TopMost = true; TopMost = false; // מביא לחזית גם כשההפעלה הגיעה מתהליך אחר
@@ -373,8 +385,14 @@ namespace OtzariaForum
         {
             try
             {
-                if (e.Source == null || !e.Source.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) return; // רק מהממשק שלנו
+                string src = e.Source ?? "";
+                bool ours = src.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+                // דף ההגדרות של הפורום (מחוץ לממשק שלנו) רשאי לשלוח רק פקודות חלון ו"חזרה": לצורך הפס העליון שמוזרק אליו
+                bool forum = inSettings && (src.StartsWith("https://otzaria.org/forum/", StringComparison.OrdinalIgnoreCase));
+                if (!ours && !forum) return;
                 string msg = e.TryGetWebMessageAsString();
+                if (forum && !ours && msg != "home" && msg != "min" && msg != "max" && msg != "close" && msg != "drag") return;
+                if (msg == "home") { inSettings = false; inAuth = false; web.CoreWebView2.Navigate(Entry); return; }
                 if (msg == "ready") { SendWindowState(); SendConfig(); }
                 else if (msg != null && msg.StartsWith("notify:"))
                 {
@@ -409,10 +427,10 @@ namespace OtzariaForum
             background = startInBackground; startedHidden = startInBackground;
             showEvent = showEvt;
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            appDir = Path.Combine(baseDir, "app");
             userDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Otzaria Forum");
+            appDir = ChooseAppDir();
             Text = "פורום אוצריא";
-            try { Icon = new Icon(Path.Combine(baseDir, "icon.ico")); } catch (Exception) { }
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { } // הסמל מוטמע ב-exe (בלי קובץ icon.ico נפרד)
             BackColor = Color.FromArgb(248, 241, 234);
             MinimumSize = new Size(520, 600);
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -458,7 +476,7 @@ namespace OtzariaForum
             KeyDown += delegate (object s, KeyEventArgs e)
             {
                 // יציאה ממסך ההתחברות של Google בחזרה לפורום
-                if (e.KeyCode == Keys.Escape && inAuth && web.CoreWebView2 != null) { inAuth = false; web.CoreWebView2.Navigate(Entry); }
+                if (e.KeyCode == Keys.Escape && (inAuth || inSettings) && web.CoreWebView2 != null) { inAuth = false; inSettings = false; web.CoreWebView2.Navigate(Entry); }
             };
             Load += async delegate { await InitAsync(); };
             FormClosing += delegate (object s, FormClosingEventArgs e)
@@ -505,6 +523,15 @@ namespace OtzariaForum
             core.WebResourceRequested += OnResource;
             core.NavigationStarting += OnNavigationStarting;
             core.WebMessageReceived += OnWebMessage;
+            core.NavigationCompleted += async delegate
+            {
+                try
+                {
+                    string cur = core.Source ?? "";
+                    if (inSettings && !cur.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) await core.ExecuteScriptAsync(SettingsBarJs);
+                }
+                catch (Exception) { }
+            };
             core.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
             {
                 e.Handled = true;
@@ -556,9 +583,18 @@ namespace OtzariaForum
                 if (json == null) return;
                 Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9][0-9.]*)\"");
                 Match asset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+OtzariaForum-Setup\\.exe)\"");
-                if (!tag.Success || !asset.Success) return;
+                Match uiAsset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+OtzariaForum-UI\\.zip)\"");
                 Version latest, current;
-                if (!Version.TryParse(tag.Groups[1].Value, out latest) || !Version.TryParse(AppInfo.Version, out current) || latest <= current) return;
+                if (!tag.Success || !Version.TryParse(tag.Groups[1].Value, out latest) || !Version.TryParse(AppInfo.Version, out current)) return;
+                Version shown = current, ui = ActiveUiVersion();
+                if (ui != null && ui > shown) shown = ui;
+                if (latest <= shown) return;
+                // עדכון ממשק בלבד: קובץ קטן שמחליף את תיקיית הממשק בלי להתקין ובלי לסגור (כל עוד אינו דורש גרסת מעטפת חדשה יותר)
+                if (uiAsset.Success && uiAsset.Groups[1].Value.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (await TryUiUpdateAsync(uiAsset.Groups[1].Value, latest, current)) return;
+                }
+                if (!asset.Success || latest <= current) return;
                 string url = asset.Groups[1].Value;
                 if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
                 DialogResult r = MessageBox.Show(
@@ -569,6 +605,104 @@ namespace OtzariaForum
                 await DownloadAndInstallAsync(url);
             }
             catch (Exception) { }
+        }
+
+        // ---- עדכון ממשק בלי להחליף את ה-exe ----
+        // הממשק המעודכן נשמר ב-%LOCALAPPDATA%\Otzaria Forum\ui\<גרסה>, והקובץ current.txt מצביע עליו.
+        // משתמשים בו רק אם הגרסה שלו חדשה מגרסת ה-exe והוא לא דורש מעטפת חדשה יותר (minHost ב-ui.json).
+        string UiRoot { get { return Path.Combine(userDir, "ui"); } }
+        static bool ReadUiMeta(string json, out Version v, out Version minHost)
+        {
+            v = null; minHost = null;
+            Match mv = Regex.Match(json, "\"version\"\\s*:\\s*\"([0-9][0-9.]*)\""), mm = Regex.Match(json, "\"minHost\"\\s*:\\s*\"([0-9][0-9.]*)\"");
+            return mv.Success && mm.Success && Version.TryParse(mv.Groups[1].Value, out v) && Version.TryParse(mm.Groups[1].Value, out minHost);
+        }
+        string ChooseAppDir()
+        {
+            string def = Path.Combine(baseDir, "app");
+            try
+            {
+                string ptr = Path.Combine(UiRoot, "current.txt");
+                if (!File.Exists(ptr)) return def;
+                string name = File.ReadAllText(ptr).Trim();
+                if (!Regex.IsMatch(name, "^[0-9][0-9.]*$")) return def;
+                string dir = Path.Combine(UiRoot, name), meta = Path.Combine(dir, "ui.json");
+                Version v, min, exe;
+                if (File.Exists(meta) && File.Exists(Path.Combine(dir, "index.html")) && ReadUiMeta(File.ReadAllText(meta, Encoding.UTF8), out v, out min)
+                    && Version.TryParse(AppInfo.Version, out exe) && v > exe && min <= exe)
+                {
+                    CleanOldUi(name);
+                    return dir;
+                }
+            }
+            catch (Exception) { }
+            return def;
+        }
+        Version ActiveUiVersion()
+        {
+            try
+            {
+                if (Path.GetFullPath(appDir).TrimEnd('\\') == Path.GetFullPath(Path.Combine(baseDir, "app")).TrimEnd('\\')) return null;
+                Version v, min;
+                return ReadUiMeta(File.ReadAllText(Path.Combine(appDir, "ui.json"), Encoding.UTF8), out v, out min) ? v : null;
+            }
+            catch (Exception) { return null; }
+        }
+        void CleanOldUi(string keep)
+        {
+            try { foreach (string d in Directory.GetDirectories(UiRoot)) if (!string.Equals(Path.GetFileName(d), keep, StringComparison.OrdinalIgnoreCase)) { try { Directory.Delete(d, true); } catch (Exception) { } } }
+            catch (Exception) { }
+        }
+        async Task<bool> TryUiUpdateAsync(string url, Version latest, Version exe)
+        {
+            try
+            {
+                byte[] zip = await Task.Run(() =>
+                {
+                    try { using (WebClient wc = NewClient()) { return wc.DownloadData(url); } } catch (Exception) { return null; }
+                });
+                if (zip == null || zip.Length < 1024 || zip.Length > 8 * 1024 * 1024) return false;
+                string ver = latest.ToString(), dir = Path.Combine(UiRoot, ver), tmp = Path.Combine(UiRoot, "tmp-" + ver);
+                bool ok = await Task.Run(() =>
+                {
+                    try
+                    {
+                        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+                        Directory.CreateDirectory(tmp);
+                        using (ZipArchive za = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
+                        {
+                            ZipArchiveEntry me = za.GetEntry("ui.json");
+                            if (me == null) return false;
+                            Version v, min;
+                            string meta; using (StreamReader sr = new StreamReader(me.Open(), Encoding.UTF8)) { meta = sr.ReadToEnd(); }
+                            if (!ReadUiMeta(meta, out v, out min) || v != latest || min > exe) return false; // דורש מעטפת חדשה: צריך עדכון מלא
+                            foreach (ZipArchiveEntry en in za.Entries)
+                            {
+                                if (en.Length == 0 || en.FullName.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0) continue; // קבצים שטוחים בלבד
+                                string ext = Path.GetExtension(en.Name).ToLowerInvariant();
+                                if (ext != ".html" && ext != ".js" && ext != ".css" && ext != ".json" && ext != ".svg" && ext != ".png") continue;
+                                if (en.Length > 4 * 1024 * 1024) return false;
+                                en.ExtractToFile(Path.Combine(tmp, en.Name), true);
+                            }
+                        }
+                        foreach (string must in new string[] { "index.html", "app.js", "app.css", "ui.json" }) if (!File.Exists(Path.Combine(tmp, must))) return false;
+                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                        Directory.Move(tmp, dir);
+                        File.WriteAllText(Path.Combine(UiRoot, "current.txt"), ver);
+                        return true;
+                    }
+                    catch (Exception) { return false; }
+                });
+                if (!ok) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch (Exception) { } return false; }
+                appDir = dir;
+                CleanOldUi(ver);
+                // חלון מוסתר: טוענים מחדש מיד. חלון פתוח: לא קוטעים את המשתמש, מודיעים לו (או שייטען בפעם הבאה)
+                if (!Visible) { try { web.CoreWebView2.Reload(); } catch (Exception) { uiStale = true; } }
+                else if (WindowState == FormWindowState.Minimized) uiStale = true;
+                else PostToPage("uiupdated");
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         async Task DownloadAndInstallAsync(string url)
@@ -655,7 +789,7 @@ namespace OtzariaForum
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
             string u = e.Uri ?? "";
-            if (u.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) { inAuth = false; return; }
+            if (u.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) { inAuth = false; inSettings = false; return; }
             if (u.StartsWith("about:", StringComparison.OrdinalIgnoreCase) || u.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) || u.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return;
             Uri uri;
             if (Uri.TryCreate(u, UriKind.Absolute, out uri))
@@ -664,6 +798,9 @@ namespace OtzariaForum
                 bool otz = host == "otzaria.org" || host == "www.otzaria.org";
                 string path = uri.AbsolutePath;
                 if (otz && path.StartsWith("/forum/auth/", StringComparison.OrdinalIgnoreCase)) { inAuth = true; return; }
+                // הגדרות החשבון נפתחות בתוך החלון (עם ההתחברות הקיימת); פס עליון מוזרק אליהן ומחזיר לאפליקציה
+                if (otz && Regex.IsMatch(path, "^/forum/user/[^/]+/(settings|edit)", RegexOptions.IgnoreCase)) { inSettings = true; return; }
+                if (inSettings && otz && path.StartsWith("/forum", StringComparison.OrdinalIgnoreCase)) return; // ניווט בתוך דפי ההגדרות (שמירה, לשוניות)
                 if (inAuth && IsGoogleHost(host)) return;
                 if (inAuth && otz && path.StartsWith("/forum", StringComparison.OrdinalIgnoreCase))
                 {

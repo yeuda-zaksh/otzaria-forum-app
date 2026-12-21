@@ -137,7 +137,7 @@ namespace OtzariaSetup
             progress(85, "יוצר קיצורי דרך...");
             File.Copy(asm.Location, Path.Combine(dir, "uninstall.exe"), true);
             string exe = InstalledExe;
-            string icon = Path.Combine(dir, "icon.ico");
+            string icon = exe; // הסמל מוטמע ב-exe
             if (startMenu) { try { MakeLink(StartMenuLink, exe, icon, AppName); } catch (Exception) { } }
             if (desktop) { try { MakeLink(DesktopLink, exe, icon, AppName); } catch (Exception) { } }
             SetAutostart(autostart);
