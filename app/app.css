@@ -655,6 +655,7 @@ html.host .side-top { -webkit-app-region: no-drag; }
 /* ---------- חיפוש משתמשים ---------- */
 .usearch { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 6px 0 12px; height: 46px; max-width: 520px; background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r); color: var(--ink3); }
 .usearch input[type=search] { flex: 1; width: auto; min-width: 0; border: 0; background: transparent; outline: 0; box-shadow: none; padding: 0; border-radius: 0; font-size: 15px; }
+.ucount { margin: 0 0 14px; }
 .usearch .btn { height: 34px; padding: 0 16px; }
 /* ---------- תגובות באימוג'י ---------- */
 .reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

@@ -753,11 +753,28 @@
     query = (query || '').trim();
     const qs = [query ? 'query=' + enc(query) + '&searchBy=username' : '', page > 1 ? 'page=' + page : ''].filter(Boolean).join('&');
     const d = await api('/users' + (qs ? '?' + qs : ''));
+    const form = `<form class="usearch" role="search" onsubmit="location.hash='#/users'+(this.q.value.trim()?'?q='+encodeURIComponent(this.q.value.trim()):'');return false"><span>${ico('search')}</span><input type="search" name="q" value="${esc(query)}" placeholder="חפש לפי שם משתמש" aria-label="חפש לפי שם משתמש" autocomplete="off"><button class="btn btn-primary" type="submit">חיפוש</button></form>`;
+    return { html: `<div class="wrap">${pageHead('חברי הקהילה', '')}${form}<div id="ures">${usersResults(d, query)}</div></div>`, title: 'משתמשים' };
+  }
+  function usersResults(d, query) {
     const total = query ? (d.matchCount != null ? d.matchCount : (d.users || []).length) : d.userCount;
     const sub = query ? `${fmt(total)} תוצאות עבור "${T(query)}"` : `${fmt(total)} חברים`;
-    const form = `<form class="usearch" role="search" onsubmit="location.hash='#/users'+(this.q.value.trim()?'?q='+encodeURIComponent(this.q.value.trim()):'');return false"><span>${ico('search')}</span><input type="search" name="q" value="${esc(query)}" placeholder="חפש לפי שם משתמש" aria-label="חפש לפי שם משתמש" autocomplete="off"><button class="btn btn-primary" type="submit">חיפוש</button></form>`;
     const empty = (d.users || []).length ? '' : emptyState('לא נמצאו משתמשים', 'נסה שם אחר.');
-    return { html: `<div class="wrap">${pageHead('חברי הקהילה', sub)}${form}${empty}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users' + (query ? '?q=' + enc(query) : ''))}</div>`, title: 'משתמשים' };
+    return `<p class="muted ucount">${sub}</p>${empty}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users' + (query ? '?q=' + enc(query) : ''))}`;
+  }
+  // סינון מיידי בזמן הקלדה: מחליף רק את התוצאות, בלי לבנות מחדש את העמוד (כדי שהמקלדת תישאר בשדה)
+  let usersTimer = null, usersSeq = 0;
+  function liveUsers(input) {
+    clearTimeout(usersTimer);
+    usersTimer = setTimeout(async () => {
+      const query = input.value.trim(), seq = ++usersSeq;
+      try {
+        const d = await api('/users' + (query ? '?query=' + enc(query) + '&searchBy=username' : ''));
+        const box = $('#ures'); if (seq !== usersSeq || !box || !document.body.contains(input)) return;
+        box.innerHTML = usersResults(d, query);
+        history.replaceState(null, '', '#/users' + (query ? '?q=' + enc(query) : ''));
+      } catch (e) { /* נשאיר את התוצאות הקודמות */ }
+    }, 180);
   }
   async function vUser(slug, tab) {
     const d = await api(`/user/${enc(slug)}`);
@@ -1385,6 +1402,7 @@
   }
 
   /* ---------------- אירועים גלובליים ---------------- */
+  document.addEventListener('input', e => { if (e.target.matches && e.target.matches('.usearch input')) liveUsers(e.target); });
   document.addEventListener('click', e => {
     const emo = e.target.closest('[data-emo]');
     if (emo) { const ta = edTa(emo) || $('#chatText'); if (ta) insertText(ta, emo.dataset.emo); return; }
