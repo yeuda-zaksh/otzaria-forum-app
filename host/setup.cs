@@ -7,6 +7,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -19,6 +20,26 @@ namespace OtzariaSetup
         public const string Version = OtzariaForum.AppInfo.Version;
         public static bool HasDesktopLink { get { return File.Exists(DesktopLink); } }
         public static bool HasStartLink { get { return File.Exists(StartMenuLink); } }
+        // בחירת המשתמש בהתקנה (קיצור בשולחן העבודה / בתפריט התחלה) נשמרת, כדי שעדכון ישחזר קיצור שנמחק, ויכבד מי שוויתר עליו במכוון.
+        // אם אין קובץ בחירה (התקנה ישנה): משחזרים את שניהם.
+        static string ChoicesFile { get { return Path.Combine(InstallDir, "shortcuts.txt"); } }
+        public static void LoadShortcutChoices(out bool desktop, out bool start)
+        {
+            desktop = true; start = true;
+            try
+            {
+                foreach (string line in File.ReadAllLines(ChoicesFile))
+                {
+                    if (line.StartsWith("desktop=")) desktop = line.Substring(8).Trim() != "0";
+                    else if (line.StartsWith("start=")) start = line.Substring(6).Trim() != "0";
+                }
+            }
+            catch (Exception) { }
+        }
+        static void SaveShortcutChoices(bool desktop, bool start)
+        {
+            try { File.WriteAllText(ChoicesFile, "desktop=" + (desktop ? "1" : "0") + "\r\nstart=" + (start ? "1" : "0") + "\r\n"); } catch (Exception) { }
+        }
         const string RegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OtzariaForum";
         const string WebView2Guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
@@ -140,6 +161,7 @@ namespace OtzariaSetup
             string icon = exe; // הסמל מוטמע ב-exe
             if (startMenu) { try { MakeLink(StartMenuLink, exe, icon, AppName); } catch (Exception) { } }
             if (desktop) { try { MakeLink(DesktopLink, exe, icon, AppName); } catch (Exception) { } }
+            SaveShortcutChoices(desktop, startMenu);
             SetAutostart(autostart);
 
             progress(92, "רושם את האפליקציה במערכת...");
@@ -202,13 +224,33 @@ namespace OtzariaSetup
         Label status, body, pathLabel, warn, title;
         TextBox pathBox;
         Button btnMain, btnCancel;
+        Label closeX;
+
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+        void DragStart(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, 2, 0); // WM_NCLBUTTONDOWN + HTCAPTION: גרירת החלון
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (Pen p = new Pen(Color.FromArgb(214, 196, 174))) { e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1); }
+        }
         bool done;
 
-        public SetupForm()
+        public SetupForm() : this(false) { }
+
+        // auto: עדכון מתוך האפליקציה. החלון מוצג (כותרת והתקדמות) אבל ההתקנה רצה לבד, בלי שום לחיצה, ובסיום האפליקציה נפתחת מחדש
+        public SetupForm(bool auto)
         {
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi; // התוכנה מודעת DPI: בלי זה הגופן גדל בתצוגה מוגדלת והמילים נחתכות בתוך תוויות בגודל קבוע
             Text = "התקנת " + Core.AppName;
             ClientSize = new Size(560, 424);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            FormBorderStyle = FormBorderStyle.None; // בלי מסגרת Windows: כותרת משלנו שאפשר לגרור, ומסגרת דקה בצבע התוכנה
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Bg;
@@ -221,6 +263,7 @@ namespace OtzariaSetup
             head.SetBounds(0, 0, 560, 96);
             head.BackColor = Bar;
             Controls.Add(head);
+            head.MouseDown += DragStart;
 
             PictureBox pic = new PictureBox();
             pic.SetBounds(560 - 22 - 60, 18, 60, 60);
@@ -230,24 +273,38 @@ namespace OtzariaSetup
 
             title = Mk("התקנת " + Core.AppName, 20, 18, 560 - 20 - 22 - 60 - 12, 38, new Font("Segoe UI Semibold", 18f), Ink);
             head.Controls.Add(title);
-            head.Controls.Add(Mk("הקהילה של תוכנת אוצריא, בחלון משלה", 20, 56, 560 - 20 - 22 - 60 - 12, 24, Font, Ink2));
+            Label sub = Mk("הקהילה של תוכנת אוצריא, בחלון משלה", 20, 56, 560 - 20 - 22 - 60 - 12, 24, Font, Ink2);
+            head.Controls.Add(sub);
+            foreach (Control c in head.Controls) c.MouseDown += DragStart; // גם גרירה מהטקסט והסמל
+            closeX = new Label();
+            closeX.SetBounds(0, 0, 44, 32);
+            closeX.Text = "✕"; closeX.TextAlign = ContentAlignment.MiddleCenter; closeX.Font = new Font("Segoe UI", 11f);
+            closeX.ForeColor = Ink2; closeX.BackColor = Color.Transparent; closeX.Cursor = Cursors.Hand; closeX.RightToLeft = RightToLeft.No;
+            closeX.MouseEnter += delegate { closeX.BackColor = Color.FromArgb(232, 17, 35); closeX.ForeColor = Color.White; };
+            closeX.MouseLeave += delegate { closeX.BackColor = Color.Transparent; closeX.ForeColor = Ink2; };
+            closeX.Click += delegate { Close(); };
+            head.Controls.Add(closeX);
+            closeX.BringToFront();
 
             body = Mk("האפליקציה תותקן עבורך בלבד, ללא צורך בהרשאות מנהל. אפשר להסיר אותה בכל עת מהגדרות Windows ← אפליקציות.", 24, 112, 512, 48, Font, Ink2);
             Controls.Add(body);
 
-            pathLabel = Mk("מיקום ההתקנה", 24, 170, 512, 22, new Font("Segoe UI Semibold", 10f), Ink);
+            pathLabel = Mk("מיקום ההתקנה", 24, 158, 512, 26, new Font("Segoe UI Semibold", 10f), Ink);
             Controls.Add(pathLabel);
             pathBox = new TextBox();
-            pathBox.SetBounds(24, 194, 512, 28);
+            pathBox.SetBounds(24, 184, 512, 50);
             pathBox.ReadOnly = true;
-            pathBox.RightToLeft = RightToLeft.No;
+            pathBox.Multiline = true; pathBox.WordWrap = true; pathBox.ScrollBars = ScrollBars.None; // נתיב ארוך עובר לשורה שנייה במקום להיחתך
+            pathBox.Font = new Font("Segoe UI", 8.5f);
+            pathBox.TabStop = false; // בלי סימון כחול של הנתיב בפתיחה
+            pathBox.RightToLeft = RightToLeft.No; pathBox.TextAlign = HorizontalAlignment.Right; // הנתיב עצמו נשאר משמאל לימין, אבל צמוד לימין כמו שאר הטקסט
             pathBox.BackColor = Color.FromArgb(255, 252, 248);
             pathBox.Text = Core.InstallDir;
             Controls.Add(pathBox);
 
             cbDesktop = Cb("צור קיצור דרך בשולחן העבודה", 236);
             cbStart = Cb("צור קיצור דרך בתפריט התחלה", 264);
-            cbAutostart = Cb("הפעל את התוכנה עם Windows (ברקע, להתראות על הודעות חדשות)", 292);
+            cbAutostart = Cb("הפעל עם Windows ברקע, להתראות על הודעות", 292);
             Controls.Add(cbDesktop);
             Controls.Add(cbStart);
             Controls.Add(cbAutostart);
@@ -276,6 +333,50 @@ namespace OtzariaSetup
             btnMain.Click += delegate { if (done) Finish(); else DoInstall(); };
             btnCancel.Click += delegate { Close(); };
             AcceptButton = btnMain;
+            CancelButton = btnCancel; // Esc סוגר
+            if (auto) { ConfigureAuto(); Shown += delegate { BeginInvoke(new MethodInvoker(RunAuto)); }; }
+        }
+
+        void ConfigureAuto()
+        {
+            Text = "עדכון " + Core.AppName;
+            ClientSize = new Size(560, 252);
+            closeX.Visible = false; // בעדכון אוטומטי אי אפשר לסגור באמצע
+            title.Text = "מעדכן את " + Core.AppName;
+            body.Text = "הגרסה החדשה מותקנת עכשיו, ואין צורך לעשות דבר.\r\nבעוד רגע החלון ייסגר והתוכנה תיפתח מחדש.";
+            body.SetBounds(24, 112, 512, 56);
+            pathLabel.Visible = false; pathBox.Visible = false;
+            cbDesktop.Visible = false; cbStart.Visible = false; cbAutostart.Visible = false; cbLaunch.Visible = false;
+            warn.Visible = false; btnMain.Visible = false; btnCancel.Visible = false;
+            bool d, st; Core.LoadShortcutChoices(out d, out st);
+            cbDesktop.Checked = d; cbStart.Checked = st; cbAutostart.Checked = Core.AutostartOn();
+            bar.SetBounds(24, 184, 512, 14); bar.Visible = true;
+            status.SetBounds(24, 208, 512, 24);
+        }
+
+        void RunAuto()
+        {
+            try
+            {
+                Core.KillApp();
+                Core.Install(cbDesktop.Checked, cbStart.Checked, cbAutostart.Checked, delegate (int pct, string msg)
+                {
+                    bar.Value = Math.Max(0, Math.Min(100, pct));
+                    status.Text = msg;
+                    Application.DoEvents();
+                });
+                title.Text = "העדכון הושלם";
+                status.Text = "פותח את " + Core.AppName + "…";
+                bar.Value = 100;
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(700);
+            }
+            catch (Exception ex)
+            {
+                Core.Ask("העדכון נכשל:\r\n" + ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            try { Process.Start(new ProcessStartInfo(Core.InstalledExe) { UseShellExecute = true }); } catch (Exception) { }
+            Close();
         }
 
         Label Mk(string text, int x, int y, int w, int h, Font f, Color c)
@@ -371,7 +472,7 @@ namespace OtzariaSetup
             foreach (string a in args)
             {
                 string l = a.ToLowerInvariant();
-                if (l == "/update") { update = true; quiet = true; } // עדכון מתוך האפליקציה: שקט, שומר קיצורי דרך קיימים ופותח מחדש
+                if (l == "/update") update = true; // עדכון מתוך האפליקציה: שקט, משחזר קיצורי דרך חסרים (לפי בחירת ההתקנה) ופותח מחדש
                 if (l == "/s" || l == "/silent" || l == "/quiet") quiet = true;
                 if (l == "/uninstall" || l == "/u") uninstall = true;
                 if (l == "/noautostart") noAutostart = true;
@@ -388,12 +489,15 @@ namespace OtzariaSetup
                 return 0;
             }
 
+            if (update) { Application.Run(new SetupForm(true)); return 0; } // עדכון מתוך האפליקציה: חלון המתקין מוצג, אבל הכול אוטומטי
+
             if (quiet)
             {
                 try
                 {
                     Core.KillApp();
-                    bool desk = update ? Core.HasDesktopLink : true, start = update ? Core.HasStartLink : true;
+                    bool desk = true, start = true;
+                    if (update) Core.LoadShortcutChoices(out desk, out start); // עדכון משחזר קיצור שנמחק, אלא אם המשתמש ויתר עליו בהתקנה
                     Core.Install(desk, start, update ? Core.AutostartOn() : !noAutostart, delegate (int p, string m) { });
                     if (update) { try { Process.Start(new ProcessStartInfo(Core.InstalledExe) { UseShellExecute = true }); } catch (Exception) { } }
                     return 0;
