@@ -42,11 +42,29 @@
     const mo = d / 30.4; if (mo < 12) { const n = Math.floor(mo); return n === 1 ? 'לפני חודש' : n === 2 ? 'לפני חודשיים' : `לפני ${n} חודשים`; }
     const y = Math.floor(mo / 12); return y === 1 ? 'לפני שנה' : y === 2 ? 'לפני שנתיים' : `לפני ${y} שנים`;
   }
-  function hdate(ts) {
-    try { return new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long', year: 'numeric' }).format(ts); }
-    catch (e) { return new Date(ts).toLocaleDateString('he-IL'); }
+  // מספר באותיות עבריות (גימטריה), עם גרש או גרשיים: 11 → י״א, 5787 → ה׳תשפ״ז
+  function gematria(n, thousands) {
+    const U = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט'], Tn = ['', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ'], H = ['', 'ק', 'ר', 'ש', 'ת'];
+    let pre = '';
+    if (thousands && n >= 1000) { pre = U[Math.floor(n / 1000) % 10] + '׳'; }
+    n %= 1000;
+    let s = '';
+    while (n >= 400) { s += 'ת'; n -= 400; }
+    if (n >= 100) { s += H[Math.floor(n / 100)]; n %= 100; }
+    if (n === 15) s += 'טו'; else if (n === 16) s += 'טז'; else s += Tn[Math.floor(n / 10)] + U[n % 10];
+    if (s.length === 1) return pre + s + '׳';
+    return pre + s.slice(0, -1) + '״' + s.slice(-1);
   }
-  function gdate(ts) { return new Date(ts).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' }); }
+  // תאריך עברי באותיות בלבד: י״א בטבת ה׳תשפ״ז
+  function hdate(ts) {
+    try {
+      const p = {}; new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long', year: 'numeric' }).formatToParts(ts).forEach(x => { p[x.type] = x.value; });
+      const day = parseInt(p.day, 10), year = parseInt(p.year, 10);
+      if (!day || !year || !p.month) throw 0;
+      return `${gematria(day)} ב${p.month} ${gematria(year, true)}`;
+    } catch (e) { return new Date(ts).toLocaleDateString('he-IL'); }
+  }
+  function gdate(ts) { return hdate(ts) + ', ' + new Date(ts).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }); }
 
   const IC = {
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -408,7 +426,7 @@
       else if (a === 'topic') ({ html, title } = await vTopic(b, c, q.has('page') ? (+q.get('page') || 1) : 0));
       else if (a === 'tags') ({ html, title } = await vTags());
       else if (a === 'tag') ({ html, title } = await vTag(b, +q.get('page') || 1));
-      else if (a === 'users') ({ html, title } = await vUsers(+q.get('page') || 1));
+      else if (a === 'users') ({ html, title } = await vUsers(+q.get('page') || 1, q.get('q') || ''));
       else if (a === 'user') ({ html, title } = await vUser(b, q.get('tab') || 'posts'));
       else if (a === 'search') ({ html, title } = await vSearch(q.get('q') || '', +q.get('page') || 1));
       else if (a === 'chats') ({ html, title } = await vChats());
@@ -731,9 +749,15 @@
     const d = await api(`/tags/${enc(tag)}${page > 1 ? '?page=' + page : ''}`);
     return { html: `<div class="wrap"><nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/tags">תגיות</a><span>/</span><b>${T(tag)}</b></nav>${pageHead('#' + T(tag), `${fmt(d.topic_count || (d.topics || []).length)} נושאים`)}${topicList(d.topics)}${pager(d.pagination, '#/tag/' + enc(tag))}</div>`, title: '#' + dec(tag) };
   }
-  async function vUsers(page) {
-    const d = await api(`/users${page > 1 ? '?page=' + page : ''}`);
-    return { html: `<div class="wrap">${pageHead('חברי הקהילה', `${fmt(d.userCount)} חברים`)}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users')}</div>`, title: 'משתמשים' };
+  async function vUsers(page, query) {
+    query = (query || '').trim();
+    const qs = [query ? 'query=' + enc(query) + '&searchBy=username' : '', page > 1 ? 'page=' + page : ''].filter(Boolean).join('&');
+    const d = await api('/users' + (qs ? '?' + qs : ''));
+    const total = query ? (d.matchCount != null ? d.matchCount : (d.users || []).length) : d.userCount;
+    const sub = query ? `${fmt(total)} תוצאות עבור "${T(query)}"` : `${fmt(total)} חברים`;
+    const form = `<form class="usearch" role="search" onsubmit="location.hash='#/users'+(this.q.value.trim()?'?q='+encodeURIComponent(this.q.value.trim()):'');return false"><span>${ico('search')}</span><input type="search" name="q" value="${esc(query)}" placeholder="חפש לפי שם משתמש" aria-label="חפש לפי שם משתמש" autocomplete="off"><button class="btn btn-primary" type="submit">חיפוש</button></form>`;
+    const empty = (d.users || []).length ? '' : emptyState('לא נמצאו משתמשים', 'נסה שם אחר.');
+    return { html: `<div class="wrap">${pageHead('חברי הקהילה', sub)}${form}${empty}<div class="ugrid">${(d.users || []).map(u => `<a class="ucard card" href="${userHref(u)}">${avatar(u, 56)}<b>${T(u.displayname || u.username)}</b><span class="muted">${fmt(u.postcount)} הודעות · ${fmt(u.reputation)} מוניטין</span><small class="muted">הצטרף ${hdate(u.joindate)}</small></a>`).join('')}</div>${pager(d.pagination, '#/users' + (query ? '?q=' + enc(query) : ''))}</div>`, title: 'משתמשים' };
   }
   async function vUser(slug, tab) {
     const d = await api(`/user/${enc(slug)}`);
@@ -940,11 +964,63 @@
     const pane = `<div class="cempty">${ico('chat')}<h3 class="vilna">הודעות פרטיות</h3><p class="muted">בחר שיחה מהרשימה כדי לקרוא ולכתוב.</p></div>`;
     return { html: chatShell(d.rooms || [], null, pane), title: 'הודעות' };
   }
+  /* ---- תגובות באימוג'י להודעות (תוסף reactions של הפורום) ---- */
+  const REACT_QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏', '👏', '🔥'];
+  const noVs = s => String(s || '').replace(/\uFE0F/g, '');
+  const emojiTbl = { byChar: null, byName: null, loading: null };
+  function loadEmojiTable() {
+    if (emojiTbl.loading) return emojiTbl.loading;
+    emojiTbl.loading = fetch(BASE + '/assets/plugins/nodebb-plugin-emoji/emoji/table.json', { credentials: 'same-origin' })
+      .then(r => r.json()).then(t => {
+        emojiTbl.byChar = {}; emojiTbl.byName = t;
+        Object.keys(t).forEach(k => { const c = noVs(t[k].character); if (c && !emojiTbl.byChar[c]) emojiTbl.byChar[c] = k; });
+        if (S._chat) renderMsgs(true);
+      }).catch(() => { emojiTbl.loading = null; });
+    return emojiTbl.loading;
+  }
+  const reactName = ch => (emojiTbl.byChar && emojiTbl.byChar[noVs(ch)]) || null;
+  const reactFace = r => {
+    const e = emojiTbl.byName && emojiTbl.byName[r.reaction];
+    if (e && e.image) return `<img class="remo" src="${BASE}/assets/plugins/nodebb-plugin-emoji/emoji/${esc(e.pack || 'apple')}/${esc(e.image)}" alt="${esc(e.character || r.reaction)}" draggable="false">`;
+    // תמונה מוכנה מהפורום: כתובת מוחלטת של otzaria.org נחסמת מ-origin אחר (פיתוח), לכן הופכים אותה ליחסית
+    return (r.reactionImage || esc(r.reaction)).replace(/https?:\/\/otzaria\.org/g, '');
+  };
+  const reactsHtml = m => {
+    const list = (m.reactions || []).filter(r => r && r.reaction && +r.reactionCount > 0);
+    if (!list.length) return '';
+    return `<div class="reacts">${list.map(r => `<button type="button" class="react ${r.reacted ? 'reacted' : ''}" data-act="react" data-mid="${m.messageId}" data-name="${esc(r.reaction)}" title="${r.reacted ? 'הסר את התגובה שלי' : 'הגב באימוג\'י'}">${reactFace(r)}<b>${fmt(+r.reactionCount)}</b></button>`).join('')}<button type="button" class="react add" data-act="reactadd" data-mid="${m.messageId}" title="הוסף תגובה באימוג'י" aria-label="הוסף תגובה באימוג'י">${ico('smile')}</button></div>`;
+  };
+  const reactSig = m => (m.reactions || []).map(r => r.reaction + ':' + r.reactionCount + (r.reacted ? '*' : '')).join('|');
+  function reactPicker(btn) {
+    loadEmojiTable();
+    popover(btn, `<div class="rpick" data-mid="${btn.dataset.mid}">${REACT_QUICK.map(x => `<button type="button" data-act="react" data-mid="${btn.dataset.mid}" data-char="${x}">${x}</button>`).join('')}</div>`);
+  }
+  async function toggleReact(el) {
+    const c = S._chat, mid = el.dataset.mid, m = msgById(mid); if (!c || !m) return;
+    if (el.dataset.char && !emojiTbl.byChar) await loadEmojiTable();
+    const name = el.dataset.name || reactName(el.dataset.char);
+    closePop();
+    if (!name) { toast('האימוג\'י הזה לא נתמך בפורום', 'err'); return; }
+    const list = m.reactions || (m.reactions = []);
+    let r = list.find(x => x.reaction === name);
+    const had = !!(r && r.reacted);
+    const max = (S.cfg && S.cfg.maximumReactionsPerMessage) || 0;
+    if (!had && !r && max > 0 && list.length >= max) { toast('אפשר עד ' + max + ' תגובות שונות להודעה', 'err'); return; }
+    const snap = JSON.stringify(list);
+    // עדכון מיידי במסך, ואז שליחה לפורום (חוזרים לאחור אם נכשל)
+    if (had) { r.reacted = false; r.reactionCount = Math.max(0, +r.reactionCount - 1); if (!r.reactionCount) list.splice(list.indexOf(r), 1); }
+    else if (r) { r.reacted = true; r.reactionCount = +r.reactionCount + 1; }
+    else list.push({ mid: +mid, reaction: name, reactionCount: 1, reacted: true });
+    renderMsgs(true);
+    try { await sio.emit('plugins.reactions.' + (had ? 'removeMessageReaction' : 'addMessageReaction'), { mid: +mid, reaction: name }); }
+    catch (x) { m.reactions = JSON.parse(snap); renderMsgs(true); toast(x.message || 'התגובה נכשלה', 'err'); }
+  }
   const msgHtml = m => {
     const mine = S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
     const u = m.fromUser || m.user || {};
-    const acts = mine && m.messageId ? `<span class="macts"><button type="button" data-act="msgedit" data-mid="${m.messageId}" title="עריכה" aria-label="ערוך הודעה">${ico('pencil')}</button><button type="button" data-act="msgdel" data-mid="${m.messageId}" title="מחיקה" aria-label="מחק הודעה">${ico('trash')}</button></span>` : '';
-    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${m.content || ''}</div><small>${m.edited ? '<i class="medited">נערכה</i>' : ''}${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}${acts}</small></div></div>`;
+    const addR = S.me && m.messageId ? `<span class="macts ract"><button type="button" data-act="reactadd" data-mid="${m.messageId}" title="הוסף תגובה באימוג'י" aria-label="הוסף תגובה באימוג'י">${ico('smile')}</button></span>` : '';
+    const acts = addR + (mine && m.messageId ? `<span class="macts"><button type="button" data-act="msgedit" data-mid="${m.messageId}" title="עריכה" aria-label="ערוך הודעה">${ico('pencil')}</button><button type="button" data-act="msgdel" data-mid="${m.messageId}" title="מחיקה" aria-label="מחק הודעה">${ico('trash')}</button></span>` : '');
+    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub"><div class="prose" dir="auto">${(m.content || '').replace(/(src|href)="https?:\/\/otzaria\.org\//g, '$1="/')}</div><small>${m.edited ? '<i class="medited">נערכה</i>' : ''}${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}${acts}</small>${reactsHtml(m)}</div></div>`;
   };
   /* ---- עריכה ומחיקה של הודעות שלי ---- */
   const msgById = mid => S._chat && S._chat.msgs.find(m => String(m.messageId) === String(mid));
@@ -1028,6 +1104,7 @@
   }
   // בונה את חלון השיחה בלבד (בלי רשימת השיחות), כדי שמעבר בין שיחות לא יטען מחדש את כל העמוד
   function chatPane(id, d, wasUnread) {
+    loadEmojiTable();
     const msgs = d.messages || [];
     // איפה לשים את הקו "הודעות חדשות": לפני ההודעה הראשונה של האחר שלא נראתה
     let divTs = 0; const seen = chatSeen.get(id);
@@ -1127,10 +1204,11 @@
       if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; lb.innerHTML = roomRows(S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
       if (!id) return;
       const d = await roomApi(id); const c = S._chat; if (!c || c.id !== id || !$('#msgs')) return;
-      const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)); mergeMsgs(d.messages || []);
+      const n = c.msgs.length, had = new Set(c.msgs.map(m => m.messageId)), rs = c.msgs.map(reactSig).join(); mergeMsgs(d.messages || []);
       const fresh = c.msgs.filter(m => !had.has(m.messageId) && !isMine(m));
       if (fresh.length && !c.divTs) c.divTs = fresh[0].timestamp;
       if (c.msgs.length !== n && !c.editing) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
+      else if (!c.editing && rs !== c.msgs.map(reactSig).join()) renderMsgs(true);
       initReceipts(id);
     } catch (e) { /* ננסה שוב */ }
   }
@@ -1356,6 +1434,8 @@
       else if (act === 'msgsave') msgSave(el.dataset.mid);
       else if (act === 'msgcancel') msgCancel(el.dataset.mid);
       else if (act === 'msgdel') msgDelete(el.dataset.mid);
+      else if (act === 'react') { e.stopPropagation(); toggleReact(el); }
+      else if (act === 'reactadd') { e.stopPropagation(); if ($('#pop')) closePop(); else reactPicker(el); }
       else if (act === 'bookmark') doBookmark(el);
       else if (act === 'copylink') { const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
       else if (act === 'quote') {

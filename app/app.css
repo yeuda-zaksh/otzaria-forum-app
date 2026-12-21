@@ -652,6 +652,20 @@ html.host .side-top { -webkit-app-region: no-drag; }
 .macts button { border: 0; background: transparent; color: inherit; padding: 2px 4px; border-radius: 6px; cursor: pointer; display: inline-grid; place-items: center; }
 .macts button:hover { background: rgba(255, 255, 255, .25); }
 .macts .ic { width: 14px; height: 14px; }
+/* ---------- חיפוש משתמשים ---------- */
+.usearch { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 6px 0 12px; height: 46px; max-width: 520px; background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r); color: var(--ink3); }
+.usearch input[type=search] { flex: 1; width: auto; min-width: 0; border: 0; background: transparent; outline: 0; box-shadow: none; padding: 0; border-radius: 0; font-size: 15px; }
+.usearch .btn { height: 34px; padding: 0 16px; }
+/* ---------- תגובות באימוג'י ---------- */
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.react { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.react:hover { background: var(--c3); }
+.react.reacted { border-color: var(--pri, #805610); background: rgba(128, 86, 16, .14); }
+.react .remo, .react img { width: 16px !important; height: 16px !important; }
+.react b { font-weight: 600; }
+.rpick { display: flex; gap: 2px; padding: 4px; }
+.rpick button { width: 36px; height: 36px; border: 0; background: transparent; border-radius: 10px; font-size: 21px; line-height: 1; cursor: pointer; }
+.rpick button:hover { background: var(--c3); }
 .medited { font-style: normal; margin-inline-end: 4px; opacity: .8; }
 .medit { width: min(420px, 60vw); min-height: 44px; resize: vertical; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 15px; background: var(--card); color: var(--ink); box-sizing: border-box; }
 .medbtns { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
