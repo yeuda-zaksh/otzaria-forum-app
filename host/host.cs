@@ -413,6 +413,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     string[] p = msg.Substring(4).Split(':');
                     if (p.Length == 2) SetOption(p[0], p[1] == "1");
                 }
+                else if (msg != null && msg.StartsWith("dl:")) DownloadForm.Command(msg);
                 else if (msg == "min") WindowState = FormWindowState.Minimized;
                 else if (msg == "max") WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
                 else if (msg == "close") Close();
@@ -905,7 +906,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         // הורדת קובץ בחלון של התוכנה. BeginInvoke: אסור ליצור דפדפן פנימי מתוך אירוע של הדפדפן
         void DownloadInApp(string url)
         {
-            BeginInvoke(new MethodInvoker(delegate { new DownloadForm(env, url, Icon).Show(); }));
+            BeginInvoke(new MethodInvoker(delegate { DownloadForm.Start(env, url, this, PostToPage, delegate { return !inSettings; }); }));
         }
 
         static void OpenExternal(string uri)

@@ -105,6 +105,7 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+    download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
     undo: '<path d="M3 7v6h6M3 13a9 9 0 1 0 3-7"/>',
     pencil: '<path d="M12 20h9M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z"/>',
@@ -2056,6 +2057,7 @@
         else if (d.startsWith('cfg:')) { const a = d.slice(4).split(','); HCFG.notify = a[0] === '1'; HCFG.autostart = a[1] === '1'; HCFG.tray = a[2] === '1'; syncHostSettings(); }
         else if (d.startsWith('upd:ask:')) { const p = d.slice(8).split('|'); updateDialog(p[0], p[1] || ''); }
         else if (d.startsWith('upd:')) updateStatus(d);
+        else if (d.startsWith('dl:')) downloadStatus(d);
         else if (d === 'uiupdated') { // הממשק עודכן ברקע: לא קוטעים, מציעים לרענן
           const el = document.createElement('div'); el.className = 'toast ok'; el.style.cursor = 'pointer'; el.textContent = 'עודכן הממשק. לחץ כאן לרענון, או שייטען בפעם הבאה שתפתח את התוכנה.';
           el.onclick = () => location.reload(); $('#toasts').appendChild(el); setTimeout(() => el.remove(), 30000);
@@ -2583,6 +2585,7 @@
       else if (act === 'logout') { closePop(); logout(); }
       else if (act === 'notifpull') pullNotifFromForum(true).then(ok => toast(ok ? 'ההגדרות נטענו מהפורום' : 'הטעינה נכשלה', ok ? 'ok' : 'err'));
       else if (act === 'accent') setAccent(el.dataset.c);
+      else if (act === 'dlcmd') { hostMsg('dl:' + el.dataset.c + ':' + el.dataset.id); if (el.dataset.c === 'cancel') closeModal(); }
       else if (act === 'hostset') { e.preventDefault(); closePop(); hostSettings(); }
       else if (act === 'hosttest') { hostMsg('notifytest'); toast('נשלחה התראת בדיקה. לא רואה אותה? פתח את מרכז ההתראות של Windows (Win+N) ובדוק שמצב "נא לא להפריע" כבוי.'); }
       else if (act === 'chat') startChat(el.dataset.uid, el);
@@ -2791,6 +2794,36 @@
     if (d.startsWith('upd:prog:')) { const n = +d.slice(9) || 0; msg.textContent = 'מוריד את העדכון… ' + n + '%'; bar.hidden = false; $('i', bar).style.width = n + '%'; }
     else if (d === 'upd:install') { msg.textContent = 'מתקין… התוכנה תיפתח מחדש בעוד רגע.'; bar.hidden = false; $('i', bar).style.width = '100%'; }
     else if (d.startsWith('upd:err:')) { S._upd = ''; msg.textContent = 'ההורדה נכשלה: ' + d.slice(8); bar.hidden = true; btns.innerHTML = `<a class="btn btn-primary" data-ext href="https://github.com/yeuda-zaksh/otzaria-forum-app/releases/latest" target="_blank" rel="noopener">פתיחת דף ההורדה</a><button class="btn" type="button" data-act="close">סגירה</button>`; }
+  }
+  // חלון הורדת קובץ: המארח שולח dl:מזהה|מצב|אחוז|גודל|שם, והכפתורים חוזרים אליו ב-dl:cancel / dl:open / dl:folder
+  function cssHex(v) {
+    const el = document.createElement('i'); el.style.color = `var(${v})`; document.body.appendChild(el);
+    const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(el).color; el.remove(); c.fillRect(0, 0, 1, 1);
+    return '#' + Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3), x => x.toString(16).padStart(2, '0')).join('');
+  }
+  function downloadStatus(d) {
+    const [id, state, pct, size, ...rest] = d.slice(3).split('|'), name = rest.join('|');
+    const btn = (c, label, cls) => `<button class="btn ${cls}" type="button" data-act="dlcmd" data-c="${c}" data-id="${id}">${label}</button>`;
+    if (state === 'start') {
+      hostMsg('dl:theme:' + cssHex('--bar') + ',' + cssHex('--ink'));
+      modal(`<div class="updlg" id="dlBox" data-id="${id}"><div class="updic">${ico('download')}</div><h2 class="vilna">הורדת קובץ</h2>
+        <p class="dlname" dir="ltr">${esc(name)}</p><p class="muted" id="dlMsg">מתחיל בהורדה…</p>
+        <div class="upl-bar" id="dlBar"><i></i></div><div class="row" id="dlBtns">${btn('cancel', 'ביטול', 'btn-sec')}</div></div>`, 'dlg-sm');
+      return;
+    }
+    const box = $('#dlBox'), mine = box && box.dataset.id === id;
+    if (state === 'page') { if (mine) closeModal(); return; }
+    if (!mine) { // החלון נסגר וההורדה המשיכה ברקע
+      if (state === 'done') { toast('ההורדה הסתיימה: ' + name + ' (בתיקיית ההורדות)', 'ok'); }
+      else if (state === 'fail') toast('ההורדה נכשלה: ' + name, 'err');
+      return;
+    }
+    $('.dlname', box).textContent = name;
+    const msg = $('#dlMsg'), bar = $('#dlBar'), btns = $('#dlBtns');
+    if (state === 'run') { msg.textContent = size + (+pct >= 0 ? ' · ' + pct + '%' : ''); $('i', bar).style.width = Math.max(0, +pct) + '%'; return; }
+    bar.hidden = true;
+    msg.textContent = state === 'done' ? 'ההורדה הסתיימה. הקובץ בתיקיית ההורדות.' : 'ההורדה נכשלה.';
+    btns.innerHTML = (state === 'done' ? btn('open', 'פתח את הקובץ', 'btn-primary') + btn('folder', 'הצג בתיקייה', 'btn-sec') : '') + '<button class="btn" type="button" data-act="close">סגירה</button>';
   }
   // חלון הגדרות התוכנה (התראות, הפעלה עם Windows, מגש מערכת)
   function hostSettings() {

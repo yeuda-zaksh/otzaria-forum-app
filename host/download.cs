@@ -1,9 +1,12 @@
-// הורדת קבצים בתוך התוכנה: חלון קטן עם דפדפן פנימי שחולק את ההתחברות עם החלון הראשי.
-// אם הקישור מוביל לקובץ מוצגת התקדמות ההורדה; אם מתקבל דף (בדיקת סינון, חסימה, תצוגת PDF) הוא מוצג בחלון.
+// הורדת קבצים בתוך התוכנה. ההורדה רצה בדפדפן פנימי נסתר שחולק את ההתחברות עם החלון הראשי,
+// וההתקדמות מוצגת בחלון של הממשק עצמו (הודעות dl: אל app.js). רק אם מתקבל דף במקום קובץ
+// (בדיקת סינון, חסימה, תצוגת PDF) החלון הנסתר מוצג: בלי מסגרת של Windows, בצבעי הממשק.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -27,65 +30,41 @@ namespace OtzariaForum
             return Regex.IsMatch(path, FileTypes, RegexOptions.IgnoreCase);
         }
 
-        readonly CoreWebView2Environment env;
-        readonly string url;
-        WebView2 web;
-        Panel panel;
-        Label label;
-        ProgressBar bar;
-        Button openBtn, folderBtn, closeBtn;
-        CoreWebView2DownloadOperation op;
-        string file;
-        bool downloading, finished, pageShown;
+        // צבעי הפס העליון לפי ערכת הצבעים של הממשק (הממשק שולח אותם כשמתחילה הורדה)
+        public static Color BarColor = Color.FromArgb(246, 233, 220), InkColor = Color.FromArgb(58, 38, 16);
 
-        public DownloadForm(CoreWebView2Environment env, string url, Icon icon)
+        static int lastId;
+        static readonly Dictionary<int, DownloadForm> active = new Dictionary<int, DownloadForm>();
+        static readonly Dictionary<int, string> saved = new Dictionary<int, string>(); // קבצים שירדו, ל"פתח" ו"הצג בתיקייה"
+
+        public static void Start(CoreWebView2Environment env, string url, Form main, Action<string> post, Func<bool> canShowDialog)
         {
-            this.env = env;
-            this.url = url;
-            Text = "הורדה - פורום אוצריא";
-            if (icon != null) Icon = icon;
-            RightToLeft = RightToLeft.Yes;
-            RightToLeftLayout = true;
-            float scale; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
-            Font = new Font("Segoe UI", 10f);
-            BackColor = Color.FromArgb(248, 241, 234);
-            ClientSize = new Size((int)(460 * scale), (int)(150 * scale));
-            StartPosition = FormStartPosition.CenterScreen;
+            var f = new DownloadForm(env, url, main, post, canShowDialog);
+            active[f.id] = f;
+            f.Send("start", -1, "");
+            f.Show();
+        }
 
-            panel = new Panel(); panel.Dock = DockStyle.Fill; panel.Padding = new Padding((int)(16 * scale));
-            label = new Label(); label.Dock = DockStyle.Top; label.Height = (int)(52 * scale); label.AutoEllipsis = true; label.Text = "מתחיל בהורדה…";
-            bar = new ProgressBar(); bar.Dock = DockStyle.Top; bar.Height = (int)(18 * scale); bar.Style = ProgressBarStyle.Marquee;
-            FlowLayoutPanel buttons = new FlowLayoutPanel(); buttons.Dock = DockStyle.Bottom; buttons.Height = (int)(38 * scale);
-            openBtn = MakeButton("פתח את הקובץ", buttons); openBtn.Visible = false;
-            folderBtn = MakeButton("הצג בתיקייה", buttons); folderBtn.Visible = false;
-            closeBtn = MakeButton("ביטול", buttons);
-            openBtn.Click += delegate { Run(file, null); };
-            folderBtn.Click += delegate { Run("explorer.exe", "/select,\"" + file + "\""); };
-            closeBtn.Click += delegate { Close(); };
-            // סדר ההוספה קובע את סדר העגינה: האחרון שנוסף נמצא למעלה
-            panel.Controls.Add(bar); panel.Controls.Add(label); panel.Controls.Add(buttons);
-
-            web = new WebView2(); web.Dock = DockStyle.Fill; web.DefaultBackgroundColor = BackColor; web.Visible = false;
-            Controls.Add(panel); Controls.Add(web);
-
-            Load += async delegate { await InitAsync(); };
-            FormClosing += delegate (object s, FormClosingEventArgs e)
+        // פקודות מהממשק: dl:cancel:N, dl:open:N, dl:folder:N, dl:theme:#bar,#ink
+        public static void Command(string msg)
+        {
+            string[] p = msg.Split(':');
+            if (p.Length < 3) return;
+            if (p[1] == "theme")
             {
-                if (!downloading || finished) return;
-                if (e.CloseReason == CloseReason.UserClosing && MessageBox.Show(this, "ההורדה עדיין לא הסתיימה. לבטל אותה?", "הורדה",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
-                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != DialogResult.Yes) { e.Cancel = true; return; }
-                if (!finished) { try { op.Cancel(); } catch (Exception) { } }
-            };
-            FormClosed += delegate { web.Dispose(); };
+                string[] c = p[2].Split(',');
+                if (c.Length == 2) { BarColor = ColorTranslator.FromHtml(c[0]); InkColor = ColorTranslator.FromHtml(c[1]); }
+                return;
+            }
+            int n; if (!int.TryParse(p[2], out n)) return;
+            DownloadForm f; string file;
+            if (p[1] == "cancel") { if (active.TryGetValue(n, out f)) f.Close(); }
+            else if (!saved.TryGetValue(n, out file)) return;
+            else if (p[1] == "open") Run(file, null);
+            else if (p[1] == "folder") ShowInFolder(file);
         }
 
-        static Button MakeButton(string text, Control parent)
-        {
-            Button b = new Button(); b.Text = text; b.AutoSize = true; b.FlatStyle = FlatStyle.System;
-            parent.Controls.Add(b);
-            return b;
-        }
+        static void ShowInFolder(string file) { Run("explorer.exe", "/select,\"" + file + "\""); }
 
         static void Run(string exe, string args)
         {
@@ -97,6 +76,72 @@ namespace OtzariaForum
                 Process.Start(psi);
             }
             catch (Exception) { }
+        }
+
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        readonly int id;
+        readonly CoreWebView2Environment env;
+        readonly string url;
+        readonly Form main;
+        readonly Action<string> post;
+        readonly Func<bool> canShowDialog;
+        WebView2 web;
+        Panel bar;
+        Label title;
+        Button x;
+        CoreWebView2DownloadOperation op;
+        string file, name;
+        bool finished, pageShown;
+
+        DownloadForm(CoreWebView2Environment env, string url, Form main, Action<string> post, Func<bool> canShowDialog)
+        {
+            this.env = env;
+            this.url = url;
+            this.main = main;
+            this.post = post;
+            this.canShowDialog = canShowDialog;
+            id = ++lastId;
+            try { name = Path.GetFileName(Uri.UnescapeDataString(new Uri(url).AbsolutePath)); } catch (Exception) { }
+            if (string.IsNullOrEmpty(name)) name = "קובץ";
+
+            // עד שמתברר אם צריך להציג דף, החלון נמצא מחוץ למסך
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-32000, -32000);
+            Size = new Size(900, 700);
+            Padding = new Padding(1);
+            RightToLeft = RightToLeft.Yes;
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+
+            web = new WebView2(); web.Dock = DockStyle.Fill;
+            bar = new Panel(); bar.Dock = DockStyle.Top; bar.Height = 44;
+            title = new Label(); title.Dock = DockStyle.Fill; title.TextAlign = ContentAlignment.MiddleLeft; title.Padding = new Padding(12, 0, 12, 0);
+            title.Text = "הורדה"; title.AutoEllipsis = true;
+            title.MouseDown += delegate (object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1 /* WM_NCLBUTTONDOWN */, (IntPtr)2 /* HTCAPTION */, IntPtr.Zero); }
+            };
+            x = new Button(); x.Text = "✕"; x.Dock = DockStyle.Left; x.Width = 46; x.FlatStyle = FlatStyle.Flat; x.FlatAppearance.BorderSize = 0; x.TabStop = false;
+            x.Click += delegate { Close(); };
+            bar.Controls.Add(title); bar.Controls.Add(x);
+            Controls.Add(web); Controls.Add(bar);
+
+            Load += async delegate { await InitAsync(); };
+            FormClosing += delegate
+            {
+                if (op != null && !finished) { finished = true; try { op.Cancel(); } catch (Exception) { } }
+            };
+            FormClosed += delegate { active.Remove(id); web.Dispose(); };
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        void Send(string state, int percent, string size)
+        {
+            post("dl:" + id + "|" + state + "|" + percent + "|" + size + "|" + name);
         }
 
         async Task InitAsync()
@@ -113,16 +158,15 @@ namespace OtzariaForum
                 {
                     // מעבר להורדה מסתיים גם הוא כ"ניווט", לכן ממתינים רגע לפני שמציגים דף
                     await Task.Delay(800);
-                    if (!downloading) ShowPage();
+                    if (op == null) ShowPage();
                 };
                 core.Navigate(url);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 if (IsDisposed) return;
-                bar.Visible = false;
-                label.Text = "ההורדה נכשלה: " + ex.Message;
-                closeBtn.Text = "סגירה";
+                Send("fail", -1, "");
+                Close();
             }
         }
 
@@ -130,62 +174,59 @@ namespace OtzariaForum
         {
             if (IsDisposed || pageShown) return;
             pageShown = true;
+            Send("page", -1, "");
+            BackColor = bar.BackColor = title.BackColor = x.BackColor = BarColor;
+            title.ForeColor = x.ForeColor = InkColor;
             float scale; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
-            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            Rectangle wa = Screen.FromControl(main).WorkingArea;
             Size = new Size(Math.Min((int)(900 * scale), wa.Width - 40), Math.Min((int)(700 * scale), wa.Height - 40));
             Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
-            panel.Visible = false;
-            web.Visible = true;
+            Owner = main;
+            Activate();
         }
 
         void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs e)
         {
-            e.Handled = true; // בלי חלונית ההורדות של הדפדפן: ההתקדמות מוצגת כאן
-            if (downloading && !finished) { e.Cancel = true; return; }
+            e.Handled = true; // בלי חלונית ההורדות של הדפדפן: ההתקדמות מוצגת בממשק
+            if (op != null) { e.Cancel = true; return; }
             op = e.DownloadOperation;
             file = e.ResultFilePath; // תיקיית ההורדות, עם שם שלא דורס קובץ קיים
-            downloading = true; finished = false;
-            if (pageShown)
-            {
-                pageShown = false;
-                float scale; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
-                ClientSize = new Size((int)(460 * scale), (int)(150 * scale));
-            }
-            web.Visible = false; panel.Visible = true;
-            openBtn.Visible = false; folderBtn.Visible = false; closeBtn.Text = "ביטול";
-            bar.Visible = true;
+            name = Path.GetFileName(file);
+            if (pageShown) { Owner = null; Location = new Point(-32000, -32000); Send("start", -1, ""); }
             UpdateProgress();
             op.BytesReceivedChanged += delegate { UpdateProgress(); };
             op.StateChanged += delegate { UpdateState(); };
         }
 
+        // בידוד כיווניות: בלעדיו "12.8 MB" מתערבב בתוך משפט בעברית
+        static string Ltr(long bytes) { return "\u2066" + (bytes / 1048576.0).ToString("0.0") + " MB\u2069"; }
+
         void UpdateProgress()
         {
             if (IsDisposed || finished) return;
             long got = Convert.ToInt64((object)op.BytesReceived), total = Convert.ToInt64((object)op.TotalBytesToReceive ?? 0L);
-            string size = (got / 1048576.0).ToString("0.0") + " MB";
+            string size = Ltr(got);
+            int percent = -1;
             if (total > 0)
             {
-                bar.Style = ProgressBarStyle.Continuous;
-                bar.Value = (int)Math.Max(0, Math.Min(100, got * 100 / total));
-                size += " מתוך " + (total / 1048576.0).ToString("0.0") + " MB";
+                percent = (int)Math.Max(0, Math.Min(100, got * 100 / total));
+                size += " מתוך " + Ltr(total);
             }
-            else bar.Style = ProgressBarStyle.Marquee;
-            label.Text = Path.GetFileName(file) + "\n" + size;
+            Send("run", percent, size);
         }
 
         void UpdateState()
         {
-            if (IsDisposed || op.State == CoreWebView2DownloadState.InProgress) return;
+            if (IsDisposed || finished || op.State == CoreWebView2DownloadState.InProgress) return;
             finished = true;
-            bar.Visible = false;
-            closeBtn.Text = "סגירה";
             if (op.State == CoreWebView2DownloadState.Completed)
             {
-                label.Text = Path.GetFileName(file) + "\nההורדה הסתיימה. הקובץ נשמר בתיקיית ההורדות.";
-                openBtn.Visible = true; folderBtn.Visible = true;
+                saved[id] = file;
+                Send("done", 100, "");
+                if (!canShowDialog()) ShowInFolder(file); // בדף ההגדרות של הפורום אין את חלון הממשק
             }
-            else label.Text = Path.GetFileName(file) + "\nההורדה נכשלה.";
+            else Send("fail", -1, "");
+            BeginInvoke(new MethodInvoker(Close));
         }
     }
 }
