@@ -881,6 +881,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 bool otz = host == "otzaria.org" || host == "www.otzaria.org";
                 string path = uri.AbsolutePath;
                 if (otz && path.StartsWith("/forum/auth/", StringComparison.OrdinalIgnoreCase)) { inAuth = true; return; }
+                // קובץ ייצוא של המידע: מורידים בתוך החלון, כי בדפדפן החיצוני אין התחברות
+                if (otz && Regex.IsMatch(path, "^/forum/api/v3/users/[0-9]+/exports/", RegexOptions.IgnoreCase)) return;
                 // הגדרות החשבון נפתחות בתוך החלון (עם ההתחברות הקיימת); פס עליון מוזרק אליהן ומחזיר לאפליקציה
                 if (otz && Regex.IsMatch(path, "^/forum/user/[^/]+/(settings|edit)", RegexOptions.IgnoreCase)) { inSettings = true; return; }
                 if (inSettings && otz && path.StartsWith("/forum", StringComparison.OrdinalIgnoreCase)) return; // ניווט בתוך דפי ההגדרות (שמירה, לשוניות)
@@ -889,7 +891,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 {
                     // סיום ההתחברות: חוזרים לממשק של האפליקציה (העוגיה כבר נשמרה)
                     e.Cancel = true; inAuth = false;
-                    web.CoreWebView2.Navigate(Entry);
+                    bool finishReg = path.StartsWith("/forum/register/complete", StringComparison.OrdinalIgnoreCase); // הרשמה חדשה עם Google
+                    web.CoreWebView2.Navigate(finishReg ? Entry.Split('#')[0] + "#/register/complete" : Entry);
                     return;
                 }
             }

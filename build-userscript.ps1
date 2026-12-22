@@ -21,9 +21,6 @@ $header = @"
 // @noframes
 // @grant        GM_addStyle
 // @grant        GM_notification
-// @grant        GM_registerMenuCommand
-// @grant        GM_getValue
-// @grant        GM_setValue
 // @grant        window.focus
 // @homepageURL  https://github.com/yeuda-zaksh/otzaria-forum-app
 // @updateURL    $release

@@ -379,7 +379,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 }
 
 /* ---------- הודעות פרטיות ---------- */
-.prof-act { padding: 0 28px 4px; display: flex; gap: 10px; }
+.prof-act { padding: 0 28px 4px; display: flex; flex-wrap: wrap; gap: 10px; }
 .chatrow { text-decoration: none; color: inherit; grid-template-columns: auto 1fr auto; }
 .chatrow .ldot { position: static; }
 .chatbox { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -760,3 +760,13 @@ html.host .side-top { -webkit-app-region: no-drag; }
 .tprev-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .tprev .prose { font-size: 14px; }
 .tprev .prose img { max-height: 200px; }
+
+/* סקרים, עמודי תוכן וטפסים נוספים */
+.poll { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 12px 14px; border: 1px solid rgba(128, 86, 16, .3); border-radius: 12px; }
+.pres { position: relative; display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; overflow: hidden; }
+.pres i { position: absolute; inset-block: 0; inset-inline-start: 0; background: rgba(176, 126, 40, .2); }
+.pre { white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.pfilter { width: 100%; margin-bottom: 14px; }
+[data-term][hidden] { display: none; }
+.poll .check { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+.poll .check input { width: auto; flex: none; margin: 0; }
