@@ -289,7 +289,7 @@
       <aside class="side" id="side" aria-label="תפריט צד">
         <div class="side-top">
           <a class="brand" href="#/"><img src="${LOGO}" alt=""><span class="vilna">פורום אוצריא</span></a>
-          <div class="side-tools"><button class="iconbtn" id="themeBtn" title="מצב כהה / בהיר" aria-label="החלף מצב תצוגה"></button><button class="iconbtn" id="collapseBtn" data-act="collapse" title="צמצם / הרחב את הסרגל" aria-label="צמצם או הרחב את סרגל הצד">${ico('panel')}</button></div>
+          <div class="side-tools"><button class="iconbtn" id="themeBtn" title="מצב כהה / בהיר" aria-label="החלף מצב תצוגה"></button><a class="iconbtn" href="#/settings/look" title="צבע בסיס" aria-label="צבע בסיס">${ico('palette')}</a><button class="iconbtn" id="collapseBtn" data-act="collapse" title="צמצם / הרחב את הסרגל" aria-label="צמצם או הרחב את סרגל הצד">${ico('panel')}</button></div>
         </div>
         <form class="sbox" id="sbox" role="search"><button type="submit" aria-label="חפש" data-act="sexpand">${ico('search')}</button><input type="search" id="q" placeholder="חיפוש בפורום" aria-label="חיפוש"></form>
         <nav class="snav" id="mainnav" aria-label="ניווט ראשי">${NAV.map(n => `<a href="${n[0]}" data-nav="${n[0]}" title="${n[1]}"${n[0] === '#/unread' && !S.me ? ' hidden' : ''}>${ico(n[2])}<span>${n[1]}</span>${n[0] === '#/unread' ? '<em class="ncount" id="unreadCount" hidden></em>' : ''}</a>`).join('')}</nav>
@@ -362,6 +362,36 @@
     let t = null; try { t = localStorage.getItem('otz-theme'); } catch (e) { /* ללא אחסון */ }
     if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
+    applyAccent(savedAccent());
+  }
+  // צבע בסיס: הגוונים של בורר הצבעים באוצריא. מהצבע שנבחר לוקחים רק גוון ורוויה (OKLCH), והבהירות נשארת של הערכה
+  const ACCENTS = [['#f44336', 'אדום'], ['#e91e63', 'ורוד'], ['#9c27b0', 'סגול'], ['#673ab7', 'סגול עמוק'], ['#3f51b5', 'אינדיגו'], ['#2196f3', 'כחול'], ['#03a9f4', 'תכלת'], ['#00bcd4', 'ציאן'], ['#009688', 'טורקיז'], ['#4caf50', 'ירוק'], ['#8bc34a', 'ירוק בהיר'], ['#cddc39', 'ליים'], ['#ffeb3b', 'צהוב'], ['#ffc107', 'ענבר'], ['#ff9800', 'כתום'], ['#ff5722', 'כתום עמוק'], ['#795548', 'חום'], ['#9e9e9e', 'אפור'], ['#607d8b', 'אפור כחלחל']];
+  function savedAccent() { try { return localStorage.getItem('otz-accent') || ''; } catch (e) { return ''; } }
+  function applyAccent(hex) {
+    const el = document.documentElement;
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) { delete el.dataset.accent; return; }
+    const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
+    const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b);
+    const m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b);
+    const s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+    const A = 1.9779984951 * l - 2.428592205 * m + .4505937099 * s, B = .0259040371 * l + .7827717662 * m - .808675766 * s;
+    el.style.setProperty('--acc-h', (Math.atan2(B, A) * 180 / Math.PI + 360) % 360);
+    el.style.setProperty('--acc-c', Math.min(1.5, Math.hypot(A, B) / .11).toFixed(2));
+    el.dataset.accent = hex.toLowerCase();
+  }
+  function setAccent(hex) {
+    try { if (hex) localStorage.setItem('otz-accent', hex); else localStorage.removeItem('otz-accent'); } catch (e) { /* ללא אחסון */ }
+    applyAccent(hex);
+    const cur = document.documentElement.dataset.accent || '';
+    $$('.swatch[data-c]').forEach(x => { x.classList.toggle('on', x.dataset.c === cur); x.setAttribute('aria-pressed', x.dataset.c === cur); });
+    const c = $('.swatch.custom'); if (c) c.classList.toggle('on', !!cur && !ACCENTS.some(a => a[0] === cur));
+  }
+  function lookPanel() {
+    const cur = savedAccent().toLowerCase();
+    const sw = (c, name, color) => `<button type="button" class="swatch ${c === cur ? 'on' : ''}" data-act="accent" data-c="${c}" style="--sw:${color}" title="${name}" aria-label="${name}" aria-pressed="${c === cur}"></button>`;
+    return `<h3 class="vilna">צבע בסיס</h3><p class="muted">הצבע נשמר במחשב הזה, ומתאים גם למצב כהה.</p>
+      <div class="swatches">${sw('', 'ברירת מחדל', '#805610')}${ACCENTS.map(a => sw(a[0], a[1], a[0])).join('')}
+      <label class="swatch custom ${cur && !ACCENTS.some(a => a[0] === cur) ? 'on' : ''}" title="צבע אחר"><input type="color" class="accpick" value="${cur || '#805610'}" aria-label="צבע אחר"></label></div>`;
   }
   function applySide() { let v = null; try { v = localStorage.getItem('otz-side'); } catch (e) { /* */ } document.documentElement.dataset.side = v === 'mini' ? 'mini' : 'full'; }
   function toggleSide() { const v = document.documentElement.dataset.side === 'mini' ? 'full' : 'mini'; document.documentElement.dataset.side = v; try { localStorage.setItem('otz-side', v); } catch (e) { /* */ } }
@@ -542,6 +572,7 @@
       if (token !== navToken) return;
       // תמונות (אימוג'י ועוד) שהפורום מחזיר עם כתובת מוחלטת של otzaria.org: הופכים ליחסית כדי שייטענו גם מ-origin אחר
       view.innerHTML = fixHtml(html);
+      fixDir(view);
       document.title = (title ? title + ' | ' : '') + 'פורום אוצריא';
       afterRender(a, b);
       if (silent) scrollTo(0, keepY);
@@ -668,7 +699,7 @@
           <span class="muted">${u.postcount ? fmt(u.postcount) + ' הודעות' : ''}</span></div>
         <div class="post-time" title="${gdate(p.timestamp)}"><a href="${BASE}/post/${p.pid}">${hdate(p.timestamp)} · ${ago(p.timestamp)}</a>${p.edited ? '<small>נערך</small>' : ''}</div>
       </header>
-      <div class="prose" dir="auto">${p.content}</div>
+      <div class="prose">${p.content}</div>
       ${pollIdsOf(p).map(id => `<div class="poll" data-poll="${id}">טוען סקר…</div>`).join('')}
       <footer class="post-f">
         <span class="vote" data-pid="${p.pid}">
@@ -777,7 +808,7 @@
     <div class="edextra"><button type="button" class="tbt on" data-act="preview">${ico('eye')}<span>הסתרת תצוגה מקדימה</span></button><button type="button" class="tbt" data-act="edhelp">${ico('help')}<span>עזרה</span></button></div></div>${emojiPanel()}</div>`;
   }
   S._spn = 0;
-  const previewBox = () => '<div class="prose edprev" dir="auto" data-ph="התצוגה המקדימה תופיע כאן"></div>';
+  const previewBox = () => '<div class="prose edprev" data-ph="התצוגה המקדימה תופיע כאן"></div>';
 
   // תצוגה מקדימה מקומית ומיידית (המרה משוערת של התחביר, ללא פנייה לשרת)
   function mdPreview(src) {
@@ -820,7 +851,7 @@
   }
   function refreshPreview(form) {
     const p = $('.edprev', form), ta = $('textarea', form);
-    if (p && ta && !p.closest('.nosplit')) p.innerHTML = mdPreview(ta.value);
+    if (p && ta && !p.closest('.nosplit')) { p.innerHTML = mdPreview(ta.value); fixDir(p.parentNode); }
   }
   function edHelp() {
     const rows = [['מודגש', '**טקסט**'], ['נטוי', '*טקסט*'], ['קו חוצה', '~~טקסט~~'], ['כותרת', '## כותרת'], ['רשימה', '* פריט'], ['ציטוט', '> ציטוט'], ['קוד', '```  קוד  ```'], ['קישור', '[טקסט](כתובת)'], ['תמונה', '![כיתוב](כתובת)'], ['ספויילר', '||טקסט||'], ['בועת מידע', '°fa-info°(טקסט מידע)'], ['צבע', '%(#c91313)[טקסט]'], ['מרכוז', '|-טקסט-|'], ['יישור לשמאל', '|-טקסט'], ['יישור לימין', 'טקסט-|'], ['יישור לשני הצדדים', '|=טקסט=|'], ['כותרת טקסט', '#anchor(כותרת)']];
@@ -990,7 +1021,7 @@
   /* ---------------- הגדרות חשבון ---------------- */
   // נתונים: GET /api/user/<slug>/settings (כולל שדות הפרופיל). שמירה: PUT /api/v3/users/<uid> (פרופיל), .../settings (העדפות והתראות), .../password.
   // שמירת העדפות שולחת את כל אובייקט ההגדרות הנוכחי עם השינויים, כמו שהפורום עצמו עושה (שדה חסר היה מתאפס).
-  const STABS = [['profile', 'פרופיל'], ['account', 'חשבון וסיסמה'], ['notifs', 'התראות'], ['prefs', 'העדפות ופרטיות']];
+  const STABS = [['profile', 'פרופיל'], ['account', 'חשבון וסיסמה'], ['notifs', 'התראות'], ['prefs', 'העדפות ופרטיות'], ['look', 'מראה']];
   const NOTIF_HE = {
     upvote: 'לייק על פוסט שלי', 'new-topic': 'נושא חדש ממשתמש שאני עוקב אחריו', 'new-topic-with-tag': 'נושא חדש בתגית שאני עוקב אחריה', 'new-topic-in-category': 'נושא חדש בקטגוריה שאני עוקב אחריה',
     'new-reply': 'תגובה חדשה בנושא שאני עוקב אחריו', 'post-edit': 'עריכת פוסט בנושא שאני עוקב אחריו', follow: 'עוקב חדש', 'new-chat': 'הודעה פרטית חדשה', 'new-group-chat': 'הודעה בצ\'אט קבוצתי',
@@ -1009,6 +1040,7 @@
     return [t.getFullYear(), String(t.getMonth() + 1).padStart(2, '0'), String(t.getDate()).padStart(2, '0')].join('-');
   };
   async function vSettings(tab) {
+    if (tab === 'look' && !S.me) return { html: narrow('מראה', '', card(lookPanel())), title: 'מראה' };
     if (!S.me) return { html: `<div class="wrap">${emptyState('נדרשת התחברות', 'התחבר כדי לערוך את הגדרות החשבון.')}</div>`, title: 'הגדרות' };
     tab = STABS.some(t => t[0] === tab) ? tab : 'profile';
     const d = await api(`/user/${enc(S.me.userslug)}/settings`, { fresh: true }); S._set = d;
@@ -1027,6 +1059,8 @@
           ${d.allowSignature === false || d.disableSignatures ? '' : sFld('חתימה', `<textarea name="signature" rows="3" maxlength="${d.maximumSignatureLength || 255}" dir="auto">${esc(dec(d.signature || ''))}</textarea>`, 'מוצגת מתחת לפוסטים שלך.')}
           <div class="err" id="sErr" hidden></div><div class="row"><button class="btn btn-primary" type="submit">שמירה</button></div>
         </form>`;
+    } else if (tab === 'look') {
+      body = lookPanel();
     } else if (tab === 'account') {
       body = `<form class="form sform" data-sform="account-info">
           ${sFld('אימייל', `<input value="${esc(d.email || '')}" readonly dir="ltr">`, d['email:disableEdit'] ? 'שינוי אימייל אינו זמין כאן. אפשר לפנות למנהלי הפורום.' : '')}
@@ -1361,6 +1395,46 @@
     'ידיים ולבבות': '👍 👎 👌 ✌️ 🤞 🤝 🙏 👏 🙌 👋 💪 ☝️ 👆 👇 👉 👈 ✍️ ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💖 ✨ ⭐ 🌟 🔥 💯 ✅ ❌ ❓ ❗ ⚠️',
     'שונות': '📚 📖 📜 📝 📎 📌 📁 💡 🔍 🔔 🕯️ 🕎 ✡️ 🍎 🍯 🍷 🍞 ☕ 🎉 🎁 🎶 🌹 🌳 ☀️ 🌙 ⏰ 📞 💻 📱 🚀 🏠 ➕ ➖ ➡️ ⬅️'
   };
+  // הסט המלא של הפורום (תוסף האימוג'י), לפי קטגוריות. אם הטעינה נכשלת מוצגת הרשימה המקוצרת שלמעלה
+  const EMOJI_CATS = [['people', 'אנשים ופרצופים', '😀'], ['nature', 'טבע', '🌳'], ['food', 'אוכל', '🍎'], ['activity', 'פעילות', '🎨'], ['travel', 'מקומות', '🚗'], ['objects', 'חפצים', '💡'], ['symbols', 'סמלים', '❤️'], ['flags', 'דגלים', '🏁'], ['custom', 'של הפורום', '⭐']];
+  let emojiCats = null;
+  async function emojiSections() {
+    const [, cats] = await Promise.all([loadEmojiTable(), emojiCats || fetch(BASE + '/assets/plugins/nodebb-plugin-emoji/emoji/categories.json', { credentials: 'same-origin' }).then(r => r.json())]);
+    emojiCats = cats;
+    return EMOJI_CATS.map(c => ({ title: c[1], icon: c[2], list: (cats[c[0]] || []).map(n => [n, emojiTbl.byName[n]]).filter(x => x[1]) })).filter(x => x.list.length);
+  }
+  // ממלא חלון אימוג'ים. mid: בחירה כתגובה להודעה בצ'אט, אחרת הוספה לתיבת הכתיבה
+  async function fillEmoji(box, mid) {
+    if (box.dataset.full) return;
+    box.dataset.full = '1';
+    const attrs = ch => mid ? `data-act="react" data-mid="${esc(mid)}" data-char="${esc(ch)}"` : `data-emo="${esc(ch)}"`;
+    box.innerHTML = '<div class="muted">טוען…</div>';
+    try {
+      const secs = await emojiSections();
+      const btn = ([name, e]) => {
+        const ins = e.character || ':' + name + ':';
+        const keys = [name].concat(e.aliases || [], e.keywords || [], e.character || []).join(' ').toLowerCase();
+        const a = mid ? attrs(ins) + ` data-name="${esc(name)}"` : attrs(ins);
+        return `<button type="button" ${a} data-k="${esc(keys)}" title=":${esc(name)}:"><img loading="lazy" src="${BASE}/assets/plugins/nodebb-plugin-emoji/emoji/${esc(e.pack || 'apple')}/${esc(e.image)}" alt="${esc(ins)}" draggable="false"></button>`;
+      };
+      box.innerHTML = `<div class="etop"><input type="search" class="esearch" placeholder="חיפוש אימוג'י (באנגלית)" aria-label="חיפוש אימוג'י" dir="auto"><div class="etabs">${secs.map((s, i) => `<button type="button" data-ecat="${i}" title="${s.title}" aria-label="${s.title}">${s.icon}</button>`).join('')}</div></div>
+        <div class="ebody">${secs.map((s, i) => `<section data-sec="${i}"><div class="eh">${s.title}</div><div class="eg">${s.list.map(btn).join('')}</div></section>`).join('')}<p class="muted enone" hidden>לא נמצא אימוג'י.</p></div>`;
+    } catch (x) {
+      delete box.dataset.full;
+      box.innerHTML = Object.keys(EMOJI).map(k => `<div class="eh">${k}</div><div class="eg">${EMOJI[k].split(' ').map(x => `<button type="button" ${attrs(x)}>${x}</button>`).join('')}</div>`).join('');
+    }
+  }
+  function filterEmoji(input) {
+    const box = input.closest('.emoji-pan'), q = input.value.trim().toLowerCase().replace(/:/g, '');
+    let any = false;
+    $$('section', box).forEach(s => {
+      let n = 0;
+      $$('.eg button', s).forEach(b => { b.hidden = !!q && !b.dataset.k.includes(q); if (!b.hidden) n++; });
+      s.hidden = !n; if (n) any = true;
+    });
+    $('.enone', box).hidden = any;
+    $('.ebody', box).scrollTop = 0;
+  }
   const needChat = () => ({ html: `<div class="wrap narrow">${pageHead('הודעות', '')}<div class="card gate"><p>כדי לשלוח ולקבל הודעות פרטיות צריך להתחבר.</p><button class="btn btn-primary" data-act="login">התחברות</button></div></div>`, title: 'הודעות' });
   // זיכרון מקומי של ההודעה האחרונה שנראתה בכל שיחה, לסימון "הודעות חדשות"
   const chatSeen = {
@@ -1422,7 +1496,8 @@
   const reactSig = m => (m.reactions || []).map(r => r.reaction + ':' + r.reactionCount + (r.reacted ? '*' : '')).join('|');
   function reactPicker(btn) {
     loadEmojiTable();
-    popover(btn, `<div class="rpick" data-mid="${btn.dataset.mid}">${REACT_QUICK.map(x => `<button type="button" data-act="react" data-mid="${btn.dataset.mid}" data-char="${x}">${x}</button>`).join('')}</div>`);
+    popover(btn, `<div class="rpick" data-mid="${btn.dataset.mid}">${REACT_QUICK.map(x => `<button type="button" data-act="react" data-mid="${btn.dataset.mid}" data-char="${x}">${x}</button>`).join('')}<button type="button" data-reactmore="${btn.dataset.mid}" title="כל האימוג'ים" aria-label="כל האימוג'ים">➕</button></div>`);
+    S._reactAnchor = btn;
   }
   async function toggleReact(el) {
     const c = S._chat, mid = el.dataset.mid, m = msgById(mid); if (!c || !m) return;
@@ -1524,7 +1599,7 @@
     const rm = (S._rooms || []).find(r => String(r.roomId) === String(id)); if (rm && rm.unread) { rm.unread = 0; refreshChatUnread(); }
   }
   function initReceipts(id) { loadReadState(id); markSeen(id); }
-  const emojiPanel = () => `<div class="emoji-pan" id="emojiPan" hidden>${Object.keys(EMOJI).map(k => `<div class="eh">${k}</div><div class="eg">${EMOJI[k].split(' ').map(x => `<button type="button" data-emo="${x}">${x}</button>`).join('')}</div>`).join('')}</div>`;
+  const emojiPanel = () => '<div class="emoji-pan" id="emojiPan" hidden></div>';
   async function vChat(id) {
     if (!S.me) return needChat();
     const wasUnread = (S._rooms || []).some(r => String(r.roomId) === String(id) && r.unread);
@@ -1822,9 +1897,17 @@
   })();
   /* ---------------- נושא בגלילה אחת (בלי עמודים) + עדכון חי ---------------- */
   const topicPath = (tp, pg) => `/topic/${tp.tid}${tp.slug ? '/' + enc(tp.slug) : ''}${pg > 1 ? '?page=' + pg : ''}`;
+  // הפוסטים מוצגים מימין לשמאל; רק פסקה שכולה באנגלית מוצגת משמאל לימין
+  function fixDir(root) {
+    $$('.prose :is(p, li, h1, h2, h3, h4, h5, h6)', root).forEach(x => {
+      const t = x.textContent;
+      if (!/[\u0590-\u05ff]/.test(t) && /[A-Za-z]{2,}[^A-Za-z]+[A-Za-z]{2,}/.test(t)) x.dir = 'ltr';
+    });
+  }
   function decoratePosts(nodes) {
     setTimeout(loadPolls, 0);
     nodes.forEach(n => {
+      fixDir(n);
       $$('button.extended-markdown-spoiler', n).forEach(b => { const t = Array.from(b.childNodes).find(x => x.nodeType === 3 && /Spoiler/i.test(x.textContent)); if (t) t.textContent = ' ספויילר '; });
       $$('.prose a[href]', n).forEach(l => { const h = l.getAttribute('href') || ''; if (/^https?:\/\//i.test(h) && !h.includes(location.host) && !internalLink(h)) { l.target = '_blank'; l.rel = 'noopener noreferrer'; } });
     });
@@ -2076,25 +2159,47 @@
   document.addEventListener('focusout', e => { if (e.target === mention.ta) setTimeout(() => { if (document.activeElement !== mention.ta) mentionClose(); }, 150); });
   window.addEventListener('hashchange', mentionClose);
 
-  /* ---------------- תצוגה מקדימה של הפוסט הראשון בריחוף על נושא ---------------- */
+  /* ---------------- תצוגה מקדימה בריחוף על נושא או על קישור לפוסט ---------------- */
   // summary מחזיר את הפוסט מעוצב, בלי להעלות את מונה הצפיות ובלי לסמן את הנושא כנקרא
-  const tprev = { link: null, box: null, show: 0, hide: 0 };
+  const tprev = { link: null, box: null, show: 0, hide: 0, y: 0 };
   function tprevClose() { clearTimeout(tprev.show); clearTimeout(tprev.hide); if (tprev.box) tprev.box.remove(); tprev.box = tprev.link = null; }
+  // לאיזה פוסט מקשר הקישור: כותרת נושא, או קישור לפוסט / לנושא בתוך תוכן של הודעה
+  function tprevTarget(a) {
+    if (a.dataset.mainpid) return { pid: a.dataset.mainpid };
+    const href = a.getAttribute('href');
+    if (!href || !a.closest('.prose') || !internalLink(href)) return null;
+    const path = new URL(href, location.href).pathname.slice(BASE.length);
+    let m = path.match(/^\/post\/(\d+)/);
+    if (m) return { pid: m[1] };
+    m = path.match(/^\/topic\/(\d+)(?:\/[^/]*)?(?:\/(\d+))?/);
+    return m ? { tid: m[1], n: +m[2] || 1 } : null;
+  }
+  async function tprevPid(t) {
+    if (t.pid) return t.pid;
+    if (t.n > 1) return unwrap(await api(`/v3/posts/byIndex/${t.n - 1}?tid=${t.tid}`)).pid;
+    return unwrap(await api('/v3/topics/' + t.tid)).mainPid;
+  }
   async function tprevOpen(link) {
     const box = document.createElement('div'); box.className = 'tprev'; box.innerHTML = '<div class="muted">טוען…</div>';
     document.body.appendChild(box); tprev.box = box;
+    // החלונית תמיד כולה מעל השורה שהעכבר עליה או כולה מתחתיה, כדי לא להסתיר את הקישור
     const place = () => {
-      const r = link.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-      const below = r.bottom + 6 + h <= innerHeight || r.top < innerHeight - r.bottom;
-      box.style.top = Math.max(8, below ? Math.min(r.bottom + 6, innerHeight - h - 8) : r.top - h - 6) + 'px';
-      box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+      const rects = Array.from(link.getClientRects()); // קישור שנשבר לכמה שורות
+      const r = rects.find(c => tprev.y >= c.top - 2 && tprev.y <= c.bottom + 2) || link.getBoundingClientRect();
+      const max = Math.min(340, innerHeight * .6), under = innerHeight - r.bottom - 14, over = r.top - 14;
+      const below = under >= max || under >= over; // לא תלוי בגובה התוכן, כדי שלא תקפוץ צד אחרי הטעינה
+      box.style.maxHeight = Math.max(0, Math.min(max, below ? under : over)) + 'px';
+      // מעל הקישור מעוגנים לפי התחתית, כך שתוכן שגדל (תמונות) לא יורד על הקישור
+      box.style.top = below ? r.bottom + 6 + 'px' : 'auto';
+      box.style.bottom = below ? 'auto' : innerHeight - r.top + 6 + 'px';
+      box.style.left = Math.max(8, Math.min(r.right - box.offsetWidth, innerWidth - box.offsetWidth - 8)) + 'px';
     };
     place();
     try {
-      const p = unwrap(await api('/v3/posts/' + link.dataset.mainpid + '/summary'));
+      const p = unwrap(await api('/v3/posts/' + await tprevPid(tprevTarget(link)) + '/summary'));
       if (tprev.box !== box) return;
       const u = p.user || {};
-      box.innerHTML = fixHtml(`<div class="tprev-h">${avatar(u, 28)}<b>${T(u.displayname || u.username)}</b><span class="muted">${p.timestamp ? ago(p.timestamp) : ''}</span></div><div class="prose" dir="auto">${p.content || ''}</div>`);
+      box.innerHTML = fixHtml(`<div class="tprev-h">${avatar(u, 28)}<b>${T(u.displayname || u.username)}</b><span class="muted">${p.timestamp ? ago(p.timestamp) : ''}</span></div><div class="prose">${p.content || ''}</div>`);
       decoratePosts([box]);
     } catch (e) { if (tprev.box !== box) return; box.innerHTML = '<div class="muted">לא ניתן לטעון את ההודעה.</div>'; }
     place();
@@ -2103,16 +2208,16 @@
     document.addEventListener('mouseover', e => {
       if (!e.target.closest) return;
       if (tprev.box && tprev.box.contains(e.target)) { clearTimeout(tprev.hide); return; }
-      const a = e.target.closest('a[data-mainpid]');
-      if (!a || !a.dataset.mainpid) return;
+      const a = e.target.closest('a[href]');
+      if (!a || !tprevTarget(a)) return;
       clearTimeout(tprev.hide);
       if (a === tprev.link) return;
-      tprevClose(); tprev.link = a;
+      tprevClose(); tprev.link = a; tprev.y = e.clientY;
       tprev.show = setTimeout(() => { if (a.isConnected) tprevOpen(a); }, 450);
     });
     document.addEventListener('mouseout', e => {
-      const from = e.target.closest && e.target.closest('a[data-mainpid], .tprev');
-      if (!from || from.contains(e.relatedTarget)) return;
+      const from = tprev.box && tprev.box.contains(e.target) ? tprev.box : e.target.closest && e.target.closest('a[href]');
+      if (!from || (from !== tprev.box && from !== tprev.link) || from.contains(e.relatedTarget)) return;
       clearTimeout(tprev.show); clearTimeout(tprev.hide);
       tprev.hide = setTimeout(tprevClose, 250); // זמן לעבור עם העכבר לתוך החלונית ולגלול בה
     });
@@ -2435,7 +2540,14 @@
 
   /* ---------------- אירועים גלובליים ---------------- */
   document.addEventListener('input', e => { if (e.target.matches && e.target.matches('.usearch input')) liveUsers(e.target); });
+  document.addEventListener('input', e => { if (e.target.classList && e.target.classList.contains('accpick')) setAccent(e.target.value); });
+  document.addEventListener('input', e => { if (e.target.classList && e.target.classList.contains('esearch')) filterEmoji(e.target); });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('esearch')) e.preventDefault(); }); // Enter בחיפוש לא שולח את הטופס
   document.addEventListener('click', e => {
+    const cat = e.target.closest('[data-ecat]');
+    if (cat) { const box = cat.closest('.emoji-pan'), body = $('.ebody', box), s = $(`[data-sec="${cat.dataset.ecat}"]`, box); if (s) body.scrollTop += s.getBoundingClientRect().top - body.getBoundingClientRect().top; return; }
+    const more = e.target.closest('[data-reactmore]');
+    if (more && S._reactAnchor) { popover(S._reactAnchor, '<div class="emoji-pan inpop"></div>'); fillEmoji($('#pop .emoji-pan'), more.dataset.reactmore); return; }
     const emo = e.target.closest('[data-emo]');
     if (emo) { const ta = edTa(emo) || $('#chatText'); if (ta) insertText(ta, emo.dataset.emo); return; }
     if (!e.target.closest('.emoji-pan') && !e.target.closest('[data-act=emoji]')) closeEmoji();
@@ -2470,10 +2582,11 @@
       else if (act === 'upcancel') { const c = el.closest('.upi'); if (c && c._x) c._x.abort(); }
       else if (act === 'logout') { closePop(); logout(); }
       else if (act === 'notifpull') pullNotifFromForum(true).then(ok => toast(ok ? 'ההגדרות נטענו מהפורום' : 'הטעינה נכשלה', ok ? 'ok' : 'err'));
+      else if (act === 'accent') setAccent(el.dataset.c);
       else if (act === 'hostset') { e.preventDefault(); closePop(); hostSettings(); }
       else if (act === 'hosttest') { hostMsg('notifytest'); toast('נשלחה התראת בדיקה. לא רואה אותה? פתח את מרכז ההתראות של Windows (Win+N) ובדוק שמצב "נא לא להפריע" כבוי.'); }
       else if (act === 'chat') startChat(el.dataset.uid, el);
-      else if (act === 'emoji') { const fm0 = el.closest('form'), p = (fm0 && $('.emoji-pan', fm0)) || $('.emoji-pan'); const was = p && p.hidden; closeEmoji(); if (p && was) p.hidden = false; }
+      else if (act === 'emoji') { const fm0 = el.closest('form'), p = (fm0 && $('.emoji-pan', fm0)) || $('.emoji-pan'); const was = p && p.hidden; closeEmoji(); if (p && was) { p.hidden = false; fillEmoji(p); } }
       else if (act === 'attach') { const f = el.closest('form'); const fi = $('.edfile:not([data-kind])', f) || $('#chatFile', f); if (fi) fi.click(); }
       else if (act === 'upimg') { const fi = $('.edfile[data-kind=img]', el.closest('form')); if (fi) fi.click(); }
       else if (act === 'drop') { const dd = $('.eddrop', el.parentElement); const was = dd.hidden; $$('.eddrop').forEach(x => { x.hidden = true; }); dd.hidden = !was; if (!dd.hidden) { const r = el.getBoundingClientRect(); dd.style.top = (r.bottom + 4) + 'px'; dd.style.left = Math.max(8, Math.min(r.left, innerWidth - 190)) + 'px'; } }
