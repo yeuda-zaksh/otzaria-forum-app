@@ -16,7 +16,7 @@
       <button class="wbtn wclose" data-win="close" title="סגור" aria-label="סגור"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg></button>
       <button class="wbtn wmax" data-win="max" title="הגדל / שחזר" aria-label="הגדל או שחזר"><svg class="i-max" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg><svg class="i-rest" viewBox="0 0 10 10"><path d="M3 3V1h6v6H7M1 3h6v6H1z"/></svg></button>
       <button class="wbtn wmin" data-win="min" title="מזער" aria-label="מזער"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
-    </div></div>` : '';
+    </div><button class="wbtn wback" data-act="back" title="חזרה" aria-label="חזרה לדף הקודם" disabled><svg viewBox="0 0 10 10"><path d="M1 5h8M5 1l4 4-4 4"/></svg></button></div>` : '';
   const API = BASE + '/api';
   const API3 = BASE + '/api/v3';
   const LOGO = BASE + '/assets/uploads/system/site-logo.png';
@@ -170,7 +170,7 @@
     const c = await api('/categories', { fresh: true });
     S.cats = c.categories || [];
     S.me = c.loggedIn ? c.loggedInUser : null;
-    if (S.me) { setTimeout(() => pullNotifFromForum(false), 0); api('/notifications', { fresh: true }).then(n => { S.unread = (n.notifications || []).filter(x => !x.read).length; updateBell(); }).catch(() => {}); }
+    if (S.me) { setTimeout(() => pullNotifFromForum(false), 0); api('/notifications', { fresh: true }).then(n => applyRead(n.notifications || [])).catch(() => {}); }
   }
 
   /* ---------------- רכיבים ---------------- */
@@ -411,13 +411,30 @@
   }
   function needLogin(msg) { if (S.me) return false; loginDialog(msg); return true; }
 
+  // לחיצה על התראה מסמנת אותה כנקראה מיד. זוכרים מקומית (nid -> זמן) כדי שתשובה שכבר הייתה בדרך לא תחזיר את הנקודה האדומה
+  const readHere = new Map();
+  let notifList = [];
+  function applyRead(list) {
+    notifList = list.map(x => !x.read && readHere.get(String(x.nid)) >= (x.datetime || 0) ? Object.assign({}, x, { read: true }) : x);
+    S.unread = notifList.filter(x => !x.read).length; updateBell();
+    return notifList;
+  }
+  function markNotifsRead(match) {
+    const hit = notifList.filter(x => !x.read && match(x));
+    if (!hit.length) return;
+    hit.forEach(x => {
+      const nid = String(x.nid);
+      readHere.set(nid, x.datetime || 0);
+      write('PUT', `/notifications/${enc(x.nid)}/read`).catch(() => sio.emit('notifications.markRead', x.nid)).catch(() => readHere.delete(nid));
+    });
+    applyRead(notifList);
+  }
   async function showNotifs(anchor) {
     popover(anchor, '<div class="pop-h">התראות</div><div class="pop-b muted">טוען…</div>');
     try {
       const d = await api('/notifications', { fresh: true });
-      const list = d.notifications || [];
-      S.unread = list.filter(x => !x.read).length; updateBell();
-      const body = list.length ? list.slice(0, 12).map(n => `<a class="pop-i ${n.read ? '' : 'new'}" href="${esc(n.path && n.path.startsWith('/forum/') ? n.path.replace('/forum/', '/forum/') : (n.path || '#'))}" target="_blank" rel="noopener"><span>${esc(strip(n.bodyShort))}</span><small>${n.datetimeISO ? ago(Date.parse(n.datetimeISO)) : ''}</small></a>`).join('') : '<div class="pop-b muted">אין התראות חדשות.</div>';
+      const list = applyRead(d.notifications || []);
+      const body = list.length ? list.slice(0, 12).map(n => `<a class="pop-i ${n.read ? '' : 'new'}" data-nid="${esc(n.nid)}" href="${esc(n.path && n.path.startsWith('/forum/') ? n.path.replace('/forum/', '/forum/') : (n.path || '#'))}" target="_blank" rel="noopener"><span>${esc(strip(n.bodyShort))}</span><small>${n.datetimeISO ? ago(Date.parse(n.datetimeISO)) : ''}</small></a>`).join('') : '<div class="pop-b muted">אין התראות חדשות.</div>';
       const p = $('#pop'); if (p) p.innerHTML = `<div class="pop-h">התראות</div>${body}`;
     } catch (e) { const p = $('#pop'); if (p) p.innerHTML = '<div class="pop-h">התראות</div><div class="pop-b muted">לא ניתן לטעון התראות כרגע.</div>'; }
   }
@@ -425,7 +442,15 @@
   /* ---------------- נתב ---------------- */
   let navToken = 0;
   // silent: רענון של המסך הנוכחי במקום, בלי שלד טעינה ובלי לקפוץ לראש העמוד (לרשימות שמתעדכנות ברקע)
+  // מספור צעדי ההיסטוריה, כדי לדעת אם יש לאן לחזור
+  let histAt = -1;
+  function trackHistory() {
+    if (history.state && history.state.i != null) histAt = history.state.i;
+    else history.replaceState({ i: ++histAt }, '');
+    const b = $('.wback'); if (b) b.disabled = histAt < 1;
+  }
   async function route(silent) {
+    trackHistory();
     const token = ++navToken;
     if (!silent) closePop();
     clearInterval(chatTimer);
@@ -538,6 +563,20 @@
     const cats = S.cats.filter(c => !c.disabled);
     return { html: `<div class="wrap">${pageHead('קטגוריות', 'בחר נושא שמעניין אותך')}<div class="cgrid">${cats.map(catCard).join('')}</div></div>`, title: 'קטגוריות' };
   }
+  // מעקב / ביטול מעקב, כמו באתר: נושא, משתמש, קטגוריה ותגית. קטגוריה: מצבי הפורום הם 4 = במעקב, 2 = לא במעקב
+  const followInner = on => `${ico(on ? 'check' : 'bell')}<span>${on ? 'ביטול מעקב' : 'מעקב'}</span>`;
+  const followBtn = (kind, id, on) => S.me ? `<button type="button" class="btn btn-sec" data-act="follow" data-kind="${kind}" data-id="${esc(id)}" data-on="${on ? 1 : ''}" aria-pressed="${!!on}">${followInner(on)}</button>` : '';
+  async function doFollow(btn) {
+    const { kind, id } = btn.dataset, on = !btn.dataset.on;
+    btn.disabled = true;
+    try {
+      if (kind === 'category') await write('PUT', `/categories/${id}/watch`, { state: on ? 4 : 2 });
+      else await write(on ? 'PUT' : 'DELETE', `/${kind}s/${enc(id)}/follow`);
+      btn.dataset.on = on ? 1 : ''; btn.setAttribute('aria-pressed', on); btn.innerHTML = followInner(on);
+      toast(on ? 'נוסף למעקב' : 'המעקב בוטל', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    btn.disabled = false;
+  }
   async function vCategory(cid, slug, page) {
     const d = await api(`/category/${cid}${slug ? '/' + enc(slug) : ''}${page > 1 ? '?page=' + page : ''}`);
     const kids = (d.children || []).filter(k => !k.disabled);
@@ -545,7 +584,7 @@
     const html = `<div class="wrap">
       <nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/categories">קטגוריות</a><span>/</span><b>${T(d.name)}</b></nav>
       <header class="phead cat-head"><span class="ctile big" style="background:${esc(bg)};color:${esc(fg)}">${esc(dec(d.name).charAt(0))}</span>
-        <div><h1 class="vilna">${T(d.name)}</h1><div class="gold-rule"><i></i></div><p class="lead">${esc(strip(d.descriptionParsed || d.description))}</p></div>${newBtn(d.cid)}</header>
+        <div><h1 class="vilna">${T(d.name)}</h1><div class="gold-rule"><i></i></div><p class="lead">${esc(strip(d.descriptionParsed || d.description))}</p></div>${followBtn('category', d.cid, d.isWatched)}${newBtn(d.cid)}</header>
       ${kids.length ? `<div class="chips-row">${kids.map(k => `<a class="chip chip-cat" href="${catHref(k)}" style="--cb:${esc(k.bgColor || '#fbdebc')};--cf:${esc(k.color || '#56442a')}"><i></i>${T(k.name)}</a>`).join('')}</div>` : ''}
       ${topicList(d.topics)}${pager(d.pagination, catHref(d))}</div>`;
     return { html, title: dec(d.name) };
@@ -611,6 +650,7 @@
         <div class="trow-meta">${catChip(d.category)}${(d.tags || []).map(tagChip).join('')}</div>
         <div class="tstats"><span>${ico('msg')}${fmt(d.postcount)} הודעות</span><span>${ico('eye')}${fmt(d.viewcount)} צפיות</span><span>${ico('users')}${fmt(d.postercount)} משתתפים</span>
           <a class="more" data-ext href="${BASE}/topic/${tid}" target="_blank" rel="noopener">${ico('ext')}פתח בפורום המלא</a></div>
+        ${S.me ? `<div>${followBtn('topic', d.tid, d.isFollowing)}</div>` : ''}
       </header>
       <div class="tbar"><b class="vilna" title="${esc(dec(d.title))}">${T(d.title)}</b>${canReply ? `<button class="btn btn-primary" type="button" data-act="opencomp">${ico('reply')}תגובה</button>` : ''}</div>
       ${canReply ? composer(d) : ''}
@@ -789,7 +829,7 @@
   }
   async function vTag(tag, page) {
     const d = await api(`/tags/${enc(tag)}${page > 1 ? '?page=' + page : ''}`);
-    return { html: `<div class="wrap"><nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/tags">תגיות</a><span>/</span><b>${T(tag)}</b></nav>${pageHead('#' + T(tag), `${fmt(d.topic_count || (d.topics || []).length)} נושאים`)}${topicList(d.topics)}${pager(d.pagination, '#/tag/' + enc(tag))}</div>`, title: '#' + dec(tag) };
+    return { html: `<div class="wrap"><nav class="crumbs"><a href="#/">ראשי</a><span>/</span><a href="#/tags">תגיות</a><span>/</span><b>${T(tag)}</b></nav>${pageHead('#' + T(tag), `${fmt(d.topic_count || (d.topics || []).length)} נושאים`, followBtn('tag', tag, d.isFollowing))}${topicList(d.topics)}${pager(d.pagination, '#/tag/' + enc(tag))}</div>`, title: '#' + dec(tag) };
   }
   // מיון וסינון משתמשים: חדשים בפורום, לפי מספר הודעות, לפי מוניטין, ומחוברים עכשיו. [מפתח בכתובת, תווית, section בפורום, sortBy בחיפוש]
   const USORTS = [['', 'חדשים בפורום', 'joindate', 'joindate'], ['posts', 'לפי מספר הודעות', 'sort-posts', 'postcount'], ['rep', 'לפי מוניטין', 'sort-reputation', 'reputation'], ['online', 'מחוברים עכשיו', 'online', 'lastonline']];
@@ -826,7 +866,7 @@
         if (seq !== usersSeq || !box || !document.body.contains(input)) return;
         box.innerHTML = usersResults(d, query, sort);
         const tb = $('#utabs'); if (tb) tb.innerHTML = usersTabs(query, sort);
-        history.replaceState(null, '', usersHash(query, sort, 1));
+        history.replaceState(history.state, '', usersHash(query, sort, 1));
       } catch (e) { /* נשאיר את התוצאות הקודמות */ }
     }, 180);
   }
@@ -845,7 +885,7 @@
         ${d['cover:url'] ? `<div class="cover" style="background-image:url('${esc(d['cover:url'])}')"></div>` : '<div class="cover plain"></div>'}
         <div class="prof-in">${avatar(d, 96)}<div><h1 class="vilna">${T(d.displayname || d.username)}</h1><div class="prof-g">${groups(d)}</div>
           ${d.aboutme ? `<p class="lead">${esc(strip(d.aboutmeParsed || d.aboutme))}</p>` : ''}</div></div>
-        ${S.me && d.uid === S.me.uid ? '' : `<div class="prof-act"><button class="btn btn-primary" data-act="chat" data-uid="${d.uid}">${ico('chat')}שלח הודעה</button></div>`}
+        ${S.me && d.uid === S.me.uid ? '' : `<div class="prof-act"><button class="btn btn-primary" data-act="chat" data-uid="${d.uid}">${ico('chat')}שלח הודעה</button> ${followBtn('user', d.uid, d.isFollowing)}</div>`}
         <div class="stats in-card"><div><b>${fmt(d.postcount)}</b><span>הודעות</span></div><div><b>${fmt(d.topiccount)}</b><span>נושאים</span></div><div><b>${fmt(d.reputation)}</b><span>מוניטין</span></div><div><b>${hdate(d.joindate)}</b><span>הצטרף</span></div></div>
       </section>
       <div class="tabs"><a class="${tab !== 'topics' ? 'on' : ''}" href="#/user/${enc(slug)}">הודעות אחרונות</a><a class="${tab === 'topics' ? 'on' : ''}" href="#/user/${enc(slug)}?tab=topics">נושאים</a></div>
@@ -1820,6 +1860,7 @@
           el.onclick = () => location.reload(); $('#toasts').appendChild(el); setTimeout(() => el.remove(), 30000);
         }
         else if (d.startsWith('go:')) { // לחיצה על התראת Windows: פותחים את היעד בתוך האפליקציה
+          markNotifsRead(x => x.path === d.slice(3));
           const p = d.slice(3), l = internalLink(p.startsWith(BASE) ? p : BASE + (p[0] === '/' ? '' : '/') + p);
           if (l) goInternal(l);
         }
@@ -1937,6 +1978,7 @@
       if (act === 'login') { e.preventDefault(); loginDialog(); }
       else if (act === 'close') closeModal();
       else if (act === 'collapse') toggleSide();
+      else if (act === 'back') history.back();
       else if (act === 'sexpand') { if (document.documentElement.dataset.side === 'mini' && innerWidth > 820) { e.preventDefault(); toggleSide(); setTimeout(() => { const q = $('#q'); if (q) q.focus(); }, 30); } }
       else if (act === 'menu') { const s = $('#side'); if (s) s.classList.toggle('open'); }
       else if (act === 'reload') route();
@@ -1988,6 +2030,7 @@
       else if (act === 'react') { e.stopPropagation(); toggleReact(el); }
       else if (act === 'reactadd') { e.stopPropagation(); if ($('#pop')) closePop(); else reactPicker(el); }
       else if (act === 'bookmark') doBookmark(el);
+      else if (act === 'follow') doFollow(el);
       else if (act === 'copylink') { closePop(); const u = `${location.origin}${BASE}/post/${el.dataset.pid}`; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('הקישור הועתק')).catch(() => toast(u)); }
       else if (act === 'quote') {
         const ta = $('#replyText'); if (!ta) { if (!needLogin('התחבר כדי להגיב.')) toast('אי אפשר להגיב בנושא הזה', 'err'); return; }
@@ -2002,6 +2045,8 @@
       const l = internalLink(a.getAttribute('href'));
       if (l) { e.preventDefault(); goInternal(l); }
     }
+    const nl = e.target.closest('[data-nid]');
+    if (nl) { markNotifsRead(x => String(x.nid) === nl.dataset.nid); closePop(); return; }
     if (!e.target.closest('#pop')) closePop();
   });
   document.addEventListener('input', e => { const t = e.target; if (t.id === 'chatText') { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; } });
@@ -2068,7 +2113,7 @@
   // רענון מוני "לא נקראו", הודעות והתראות: כל 15 שניות, וגם מיד כשחוזרים לחלון או עוברים מסך
   async function refreshBell() {
     if (!S.me) return;
-    try { const n = await api('/notifications', { fresh: true }); const list = n.notifications || []; S.unread = list.filter(x => !x.read).length; updateBell(); notifyBell(list); } catch (e) { /* */ }
+    try { const n = await api('/notifications', { fresh: true }); notifyBell(applyRead(n.notifications || [])); } catch (e) { /* */ }
   }
 
   /* ---------------- התראות Windows ---------------- */

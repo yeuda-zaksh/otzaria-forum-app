@@ -650,6 +650,9 @@ html.maxed .rgrip { display: none !important; }
 .wbtn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
 .wbtn:hover { background: rgba(128, 128, 128, .2); }
 .wbtn.wclose:hover { background: #e81123; color: #fff; }
+.wbtn.wback { margin-left: auto; }
+.wbtn.wback svg { width: 15px; height: 15px; stroke-width: 1.2; }
+.wbtn.wback[disabled] { opacity: .3; pointer-events: none; }
 .wbtn .i-rest { display: none; }
 html.maxed .wbtn .i-rest { display: block; }
 html.maxed .wbtn .i-max { display: none; }
