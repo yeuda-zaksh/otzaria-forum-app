@@ -1,6 +1,7 @@
 // התראות Windows רגילות (Toast). בועית המגש הישנה (ShowBalloonTip) לא מוצגת בחלק מהמחשבים.
 // הרישום ב-HKCU נמחק בהסרה (setup.cs).
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -16,7 +17,8 @@ namespace OtzariaForum
         const string Id = "OtzariaForum.App";
         const string RegPath = @"Software\Classes\AppUserModelId\" + Id;
 
-        static ToastNotification current; // נשמר כדי שאירוע הלחיצה לא ייאסף על ידי ה-GC
+        // ההתראות האחרונות נשמרות כדי שאירוע הלחיצה (גם ממרכז ההתראות) לא ייאסף על ידי ה-GC
+        static readonly Queue<ToastNotification> recent = new Queue<ToastNotification>();
 
         // מציג התראה. false = לא ניתן להציג (התראות חסומות או שגיאה), והקורא יכול לחזור לבועית המגש.
         // clicked נקרא מתהליכון של Windows, לא מתהליכון הממשק.
@@ -31,11 +33,19 @@ namespace OtzariaForum
                 ToastNotifier notifier = ToastNotificationManager.CreateToastNotifier(Id);
                 ToastNotification toast = new ToastNotification(xml);
                 toast.Activated += delegate { clicked(); };
+                // התראות חסומות ב-Windows: Show לא זורק שגיאה, לכן בודקים. לפני ההתראה הראשונה הבדיקה עצמה עלולה להיכשל
+                try
+                {
+                    NotificationSetting setting = notifier.Setting;
+                    if (setting != NotificationSetting.Enabled) { Log.Write("התראות Windows חסומות: " + setting); return false; }
+                }
+                catch (Exception) { }
                 notifier.Show(toast);
-                current = toast;
+                recent.Enqueue(toast);
+                while (recent.Count > 20) recent.Dequeue();
                 return true;
             }
-            catch (Exception) { return false; }
+            catch (Exception ex) { Log.Write("התראה נכשלה: " + ex.Message); return false; }
         }
 
         // תווים שאינם חוקיים ב-XML (תווי בקרה או חצי אימוג'י שנחתך) היו מפילים את כל ההתראה

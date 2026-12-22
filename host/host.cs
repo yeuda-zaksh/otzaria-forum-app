@@ -21,31 +21,58 @@ namespace OtzariaForum
 {
     static class Program
     {
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+
         [STAThread]
         static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            string selftest = null;
+            string selftest = null, link = null;
             bool background = false; // --background: הפעלה עם Windows, ישר למגש המערכת בלי לפתוח חלון
-            for (int i = 0; i < args.Length; i++)
+            // הפעלה מקישור otzaria-forum:// : לוקחים רק את הקישור ומתעלמים מכל ארגומנט אחר (הקלט מגיע מאתרים)
+            if (args.Length > 0 && (args[0] == "--url" || args[0].StartsWith(DeepLink.Scheme, StringComparison.OrdinalIgnoreCase)))
+                link = DeepLink.Parse(args[0] == "--url" ? (args.Length > 1 ? args[1] : null) : args[0]);
+            else for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--selftest" && i < args.Length - 1) selftest = args[i + 1];
+                if (args[i] == "--selftest" && i < args.Length - 1) selftest = Path.GetFullPath(args[i + 1]);
                 if (args[i] == "--background") background = true;
             }
+            // לא מחזיקים את תיקיית ההתקנה כתיקייה נוכחית (גם לא בתהליכים שנפתח): אחרת העדכון לא יכול להחליף אותה
+            try { Directory.SetCurrentDirectory(Path.GetTempPath()); } catch (Exception) { }
+            string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Otzaria Forum");
+            Log.Init(dataDir);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { Log.Error("שגיאה לא מטופלת", e.Exception); };
+            AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs e) { Log.Error("קריסה", e.ExceptionObject as Exception); };
+            TaskScheduler.UnobservedTaskException += delegate (object s, UnobservedTaskExceptionEventArgs e) { Log.Error("משימת רקע", e.Exception); e.SetObserved(); };
+
             string suffix = selftest == null ? "v1" : "selftest";
             bool created, evCreated;
             var mutex = new Mutex(true, "OtzariaForumApp_" + suffix, out created);
             // אירוע שמודיע למופע שכבר רץ (אולי מוסתר במגש) להציג את החלון
             var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "OtzariaForumApp_show_" + suffix, out evCreated);
-            if (!created) { try { showEvent.Set(); } catch (Exception) { } return; } // כבר רץ: מציגים את החלון הקיים
-            Application.Run(new MainForm(selftest, background && selftest == null, showEvent));
+            if (!created) // כבר רץ: מציגים את החלון הקיים (ומעבירים אליו את הקישור)
+            {
+                if (background) return;
+                try
+                {
+                    if (link != null) { Directory.CreateDirectory(dataDir); File.WriteAllText(Path.Combine(dataDir, "link.txt"), DeepLink.Scheme + "/" + link); }
+                    AllowSetForegroundWindow(-1);
+                    showEvent.Set();
+                }
+                catch (Exception ex) { Log.Error("העברה למופע הקיים", ex); }
+                return;
+            }
+            var form = new MainForm(selftest, background && selftest == null, showEvent);
+            if (link != null) form.Go(link);
+            Application.Run(form);
             GC.KeepAlive(mutex);
             GC.KeepAlive(showEvent);
         }
     }
 
-    class MainForm : Form
+    partial class MainForm : Form
     {
         const string Entry = "https://otzaria.org/forum/__app/index.html";
         const string Prefix = "https://otzaria.org/forum/__app/";
@@ -78,6 +105,11 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         string pendingPath = "";
         EventWaitHandle showEvent;
 
+        // בשבת ובחג (הממשק שולח shabbat:1) אין התראות, בועיות או הצעות עדכון. נשמר בקובץ כדי שיחול גם מרגע ההפעלה הבאה;
+        // ערך ישן מ-80 שעות (יותר משלושה ימים של שבת וחג רצופים) אינו תקף עוד
+        bool shabbat;
+        long shabbatSince;
+
         public static bool AutostartEnabled() { return Autostart.Enabled(); }
 
         static void SetAutostart(bool on) { Autostart.Set(on, Application.ExecutablePath); }
@@ -97,6 +129,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     if (k == "notify") optNotify = v != "0";
                     else if (k == "tray") optTray = v != "0";
                     else if (k == "traytip") trayTipShown = v == "1";
+                    else if (k == "shabbat" && long.TryParse(v, out shabbatSince))
+                        shabbat = shabbatSince > 0 && (DateTime.UtcNow.Ticks - shabbatSince) < TimeSpan.FromHours(80).Ticks;
                 }
             }
             catch (Exception) { }
@@ -107,15 +141,28 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             try
             {
                 Directory.CreateDirectory(userDir);
-                File.WriteAllText(SettingsFile, "notify=" + (optNotify ? "1" : "0") + "\r\ntray=" + (optTray ? "1" : "0") + "\r\ntraytip=" + (trayTipShown ? "1" : "0") + "\r\n");
+                File.WriteAllText(SettingsFile, "notify=" + (optNotify ? "1" : "0") + "\r\ntray=" + (optTray ? "1" : "0") + "\r\ntraytip=" + (trayTipShown ? "1" : "0") + "\r\nshabbat=" + (shabbat ? shabbatSince : 0) + "\r\n");
             }
             catch (Exception) { }
         }
+
+        void SetShabbat(bool on)
+        {
+            if (on == shabbat) return;
+            shabbat = on;
+            shabbatSince = on ? DateTime.UtcNow.Ticks : 0;
+            SaveSettings();
+            if (!on && updatePending && Visible && WindowState != FormWindowState.Minimized) { updatePending = false; var ignored = CheckForUpdateAsync(Check.Startup); }
+        }
+
+        Icon trayBase, trayBadge;
+        ToolStripMenuItem miRecent;
 
         void InitTray()
         {
             tray = new NotifyIcon();
             try { tray.Icon = new Icon(Icon.ExtractAssociatedIcon(Application.ExecutablePath), SystemInformation.SmallIconSize); } catch (Exception) { tray.Icon = Icon ?? SystemIcons.Application; }
+            trayBase = tray.Icon;
             tray.Text = "פורום אוצריא";
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.RightToLeft = RightToLeft.Yes;
@@ -133,9 +180,15 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             menu.Items.Add(miOpen);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(miNotify); menu.Items.Add(miAutostart); menu.Items.Add(miTray);
+            miRecent = new ToolStripMenuItem("הורדות אחרונות");
+            ToolStripMenuItem miLog = new ToolStripMenuItem("פתח את קובץ הרישום (לדיווח תקלות)");
+            miLog.Click += delegate { OpenLog(); };
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miRecent); menu.Items.Add(miLog);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(miQuit);
-            menu.Opening += delegate { SyncMenu(); };
+            menu.Opening += delegate { SyncMenu(); FillRecent(); };
+            FillRecent();
             tray.ContextMenuStrip = menu;
             tray.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
             tray.BalloonTipClicked += delegate
@@ -151,6 +204,34 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         {
             if (miNotify == null) return;
             miNotify.Checked = optNotify; miAutostart.Checked = AutostartEnabled(); miTray.Checked = optTray;
+        }
+
+        void FillRecent()
+        {
+            try
+            {
+                while (miRecent.DropDownItems.Count > 0) miRecent.DropDownItems[0].Dispose();
+                foreach (string f in Downloads.Recent())
+                {
+                    string file = f;
+                    var mi = new ToolStripMenuItem("\u2066" + Path.GetFileName(file).Replace("&", "&&") + "\u2069");
+                    mi.ToolTipText = FileKinds.IsOpenable(file) ? "פתיחת הקובץ" : "הצגה בתיקייה";
+                    mi.Click += delegate { Downloads.Open(file); };
+                    miRecent.DropDownItems.Add(mi);
+                }
+                miRecent.Enabled = miRecent.DropDownItems.Count > 0;
+            }
+            catch (Exception ex) { Log.Error("הורדות אחרונות", ex); }
+        }
+
+        static void OpenLog()
+        {
+            try
+            {
+                Log.Write("קובץ הרישום נפתח");
+                Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Log.FilePath + "\"") { UseShellExecute = true });
+            }
+            catch (Exception) { }
         }
 
         void SetOption(string key, bool on)
@@ -178,7 +259,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         // התראת Windows. אם אי אפשר להציג התראה רגילה, חוזרים לבועית המגש. force: בדיקה מהגדרות, גם כשההתראות כבויות
         void ShowToast(string title, string body, string path, bool force)
         {
-            if (tray == null || (!optNotify && !force)) return;
+            if (tray == null || shabbat || (!optNotify && !force)) return;
             title = Clip(title, 60); body = Clip(body, 240);
             if (title.Length == 0) title = "פורום אוצריא";
             if (body.Length == 0) body = title;
@@ -195,9 +276,41 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             {
                 if (InvokeRequired) { BeginInvoke(new MethodInvoker(delegate { OpenNotification(path); })); return; }
                 ShowFromTray();
-                if (!string.IsNullOrEmpty(path)) PostToPage("go:" + path);
+                if (!string.IsNullOrEmpty(path)) Go(path);
             }
             catch (Exception) { }
+        }
+
+        // ניווט בתוך הממשק. אם הוא עדיין לא מוכן (הפעלה, דף הגדרות, התחברות) הנתיב ממתין ל-ready
+        string pendingGo;
+        public void Go(string path)
+        {
+            bool onUi = false;
+            try { onUi = web != null && web.CoreWebView2 != null && (web.CoreWebView2.Source ?? "").StartsWith(Prefix, StringComparison.OrdinalIgnoreCase); } catch (Exception) { }
+            if (onUi && uiReady) { PostToPage("go:" + path); return; }
+            pendingGo = path;
+            if (!onUi && web != null && web.CoreWebView2 != null) GoHome();
+        }
+
+        // קישור שהגיע ממופע שני של התוכנה (נבדק שוב כאן)
+        void TakeForwardedLink()
+        {
+            try
+            {
+                string f = Path.Combine(userDir, "link.txt");
+                if (!File.Exists(f)) return;
+                bool fresh = (DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalSeconds < 60;
+                string path = DeepLink.Parse(File.ReadAllText(f).Trim());
+                File.Delete(f);
+                if (fresh && path != null) Go(path);
+            }
+            catch (Exception) { }
+        }
+
+        void GoHome()
+        {
+            try { inSettings = false; inAuth = false; UpdateAuthBar(); web.CoreWebView2.Navigate(Entry); }
+            catch (Exception ex) { Log.Error("חזרה לדף הבית", ex); }
         }
 
         void ShowFromTray()
@@ -205,8 +318,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             try
             {
                 SetMemoryLow(false);
-                if (updatePending) { updatePending = false; var ignored = CheckForUpdateAsync(); }
-                else { var ignored2 = CheckForUpdateAsync(true); }
+                if (updatePending && !shabbat) { updatePending = false; var ignored = CheckForUpdateAsync(Check.Startup); }
+                else { var ignored2 = CheckForUpdateAsync(Check.Periodic); }
                 if (uiStale) { uiStale = false; try { web.CoreWebView2.Reload(); } catch (Exception) { } }
                 if (!Visible) Show();
                 if (WindowState == FormWindowState.Minimized) WindowState = lastState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
@@ -230,7 +343,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         {
             Hide();
             SetMemoryLow(true);
-            if (!trayTipShown && tray != null)
+            if (!trayTipShown && tray != null && !shabbat)
             {
                 trayTipShown = true; SaveSettings();
                 ShowToast("פורום אוצריא ממשיך לפעול ברקע", "ההתראות ימשיכו להגיע. לפתיחה לחץ על הסמל במגש, ולסגירה מלאה בחר \"יציאה\" בתפריט שלו.", "", true);
@@ -242,6 +355,11 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         /* ---------------- מסגרת החלון כחלק מהממשק ---------------- */
         // החלון ללא מסגרת מערכת: סרגל הכותרת וכפתורי החלון (מימין לשמאל: סגירה, הגדלה, מזעור) מצוירים בממשק עצמו בצד שמאל.
         // הממשק שולח הודעות (גרירה, שינוי גודל, כפתורים) והחלון מבצע אותן.
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, int flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
         [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -261,7 +379,24 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) { m.Result = IntPtr.Zero; return; } // כל החלון הוא אזור הלקוח
+            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            {
+                // כל החלון הוא אזור הלקוח. מוגדל: Windows חורג מהמסך בעובי המסגרת, לכן מצמצמים לשטח העבודה של הצג שבו החלון
+                if (IsZoomed(m.HWnd))
+                {
+                    RECT r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+                    var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+                    if (GetMonitorInfo(MonitorFromRect(ref r, 2 /* MONITOR_DEFAULTTONEAREST */), ref mi)) Marshal.StructureToPtr(mi.rcWork, m.LParam, false);
+                }
+                m.Result = IntPtr.Zero; return;
+            }
+            if (m.Msg == 0x02E0 /* WM_DPICHANGED */ && WindowState == FormWindowState.Normal)
+            {
+                RECT r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+                Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                ApplyBadge();
+                m.Result = IntPtr.Zero; return;
+            }
             if (taskbarCreatedMsg != 0 && m.Msg == taskbarCreatedMsg) { taskbarReady = false; ApplyBadge(); } // כפתור שורת המשימות נוצר מחדש (למשל אחרי הצגה מהמגש): מציירים שוב את התג
             base.WndProc(ref m);
         }
@@ -302,11 +437,41 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             badgeCount = n;
             ApplyBadge();
             if (tray != null) tray.Text = n > 0 ? "פורום אוצריא (" + n + " חדשות)" : "פורום אוצריא";
+            ApplyTrayBadge();
+        }
+
+        // מספר ההתראות גם על הסמל במגש (כשהחלון מוסתר אין כפתור בשורת המשימות)
+        void ApplyTrayBadge()
+        {
+            if (tray == null || trayBase == null) return;
+            try
+            {
+                Icon old = trayBadge;
+                trayBadge = null;
+                if (badgeCount > 0)
+                {
+                    Size sz = SystemInformation.SmallIconSize;
+                    using (Bitmap bmp = new Bitmap(sz.Width, sz.Height))
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.DrawIcon(trayBase, new Rectangle(0, 0, sz.Width, sz.Height));
+                            int d = (int)Math.Round(sz.Width * 0.72);
+                            using (Icon badge = MakeBadgeIcon(badgeCount, d)) g.DrawIcon(badge, new Rectangle(sz.Width - d, sz.Height - d, d, d));
+                        }
+                        IntPtr h = bmp.GetHicon();
+                        try { using (Icon tmp = Icon.FromHandle(h)) trayBadge = (Icon)tmp.Clone(); } finally { DestroyIcon(h); }
+                    }
+                }
+                tray.Icon = trayBadge ?? trayBase;
+                if (old != null) old.Dispose();
+            }
+            catch (Exception ex) { Log.Error("תג במגש", ex); }
         }
 
         static Icon MakeBadgeIcon(int n, int size)
         {
-            string s = n > 99 ? "99+" : n.ToString();
+            string s = n > 9 && size < 14 ? "9+" : n > 99 ? "99+" : n.ToString();
             using (Bitmap bmp = new Bitmap(size, size))
             using (Graphics g = Graphics.FromImage(bmp))
             {
@@ -334,7 +499,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 Icon old = badgeIcon;
                 if (badgeCount > 0)
                 {
-                    float scale = 1f; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
+                    float scale = Dpi.Scale(this);
                     badgeIcon = MakeBadgeIcon(badgeCount, (int)Math.Round(16 * scale));
                     taskbar.SetOverlayIcon(Handle, badgeIcon.Handle, badgeCount + " התראות חדשות");
                 }
@@ -348,22 +513,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
         {
             base.OnHandleCreated(e);
             try { Margins mg = new Margins(); mg.Left = 1; mg.Right = 1; mg.Top = 1; mg.Bottom = 1; DwmExtendFrameIntoClientArea(Handle, ref mg); } catch (Exception) { } // צל וזוויות מעוגלות
-            UpdateMaxBounds();
         }
-
-        // כשמגדילים, החלון תופס רק את שטח העבודה (לא מכסה את שורת המשימות)
-        void UpdateMaxBounds()
-        {
-            try
-            {
-                Screen sc = Screen.FromHandle(Handle);
-                Rectangle wa = sc.WorkingArea, b = sc.Bounds;
-                MaximizedBounds = new Rectangle(wa.X - b.X, wa.Y - b.Y, wa.Width, wa.Height);
-            }
-            catch (Exception) { }
-        }
-
-        protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); if (WindowState == FormWindowState.Normal) UpdateMaxBounds(); }
 
         FormWindowState lastState = FormWindowState.Normal;
         protected override void OnSizeChanged(EventArgs e)
@@ -397,8 +547,10 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 if (!ours && !forum) return;
                 string msg = e.TryGetWebMessageAsString();
                 if (forum && !ours && msg != "home" && msg != "min" && msg != "max" && msg != "close" && msg != "drag") return;
-                if (msg == "home") { inSettings = false; inAuth = false; web.CoreWebView2.Navigate(Entry); return; }
-                if (msg == "ready") { SendWindowState(); SendConfig(); SendForeground(); }
+                if (msg == "home") { GoHome(); return; }
+                if (msg == "ready") { OnUiReady(); }
+                else if (msg == "shabbat:1" || msg == "shabbat:0") SetShabbat(msg == "shabbat:1");
+                else if (msg == "upd:check") { var ignored = CheckForUpdateAsync(Check.Manual); }
                 else if (msg != null && msg.StartsWith("notify:"))
                 {
                     string[] p = msg.Substring(7).Split('\u001f');
@@ -428,6 +580,75 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             catch (Exception) { }
         }
 
+        bool uiReady;
+        void OnUiReady()
+        {
+            uiReady = true;
+            StopUiWatch();
+            // הדף נטען מחדש בזמן שחלון העדכון היה פתוח: התשובה כבר לא תגיע
+            if (updUi && updAnswer != null) updAnswer.TrySetResult("no");
+            SendWindowState(); SendConfig(); SendForeground();
+            PostToPage("ver:" + EffectiveVersion());
+            TakeForwardedLink();
+            if (pendingGo != null) { PostToPage("go:" + pendingGo); pendingGo = null; }
+        }
+
+        /* ---------------- פס עליון במסך ההתחברות ---------------- */
+        // בדפי Google אין את סרגל הכותרת של הממשק, ולכן פס של Windows: חזרה לפורום, גרירה וכפתורי חלון
+        Panel authBar;
+        void UpdateAuthBar()
+        {
+            bool show = inAuth && !inSettings;
+            if (authBar == null)
+            {
+                if (!show) return;
+                float k = Dpi.Scale(this);
+                authBar = new Panel(); authBar.Dock = DockStyle.Top; authBar.Height = (int)(40 * k);
+                authBar.BackColor = DownloadForm.BarColor; authBar.ForeColor = DownloadForm.InkColor;
+                var caption = new Label(); caption.Dock = DockStyle.Fill; caption.Text = "התחברות (Esc לחזרה)"; caption.RightToLeft = RightToLeft.Yes;
+                caption.TextAlign = ContentAlignment.MiddleLeft; caption.Padding = new Padding(12, 0, 12, 0);
+                caption.MouseDown += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)(SC_MOVE + 2), IntPtr.Zero); } };
+                authBar.Controls.Add(caption);
+                authBar.Controls.Add(BarButton("→ חזרה לפורום", (int)(150 * k), DockStyle.Right, delegate { GoHome(); }));
+                authBar.Controls.Add(BarButton("—", (int)(46 * k), DockStyle.Left, delegate { WindowState = FormWindowState.Minimized; }));
+                authBar.Controls.Add(BarButton("☐", (int)(46 * k), DockStyle.Left, delegate { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; }));
+                authBar.Controls.Add(BarButton("✕", (int)(46 * k), DockStyle.Left, delegate { Close(); }));
+                Controls.Add(authBar);
+                if (web != null) web.BringToFront(); // רכיב ה-Fill מעוגן אחרון
+            }
+            if (show) { authBar.BackColor = DownloadForm.BarColor; authBar.ForeColor = DownloadForm.InkColor; }
+            authBar.Visible = show;
+        }
+
+        static Button BarButton(string text, int width, DockStyle dock, EventHandler click)
+        {
+            var b = new Button(); b.Text = text; b.Width = width; b.Dock = dock; b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.TabStop = false;
+            b.Click += click;
+            return b;
+        }
+
+        void OnEscape(object sender, KeyEventArgs e)
+        {
+            // יציאה ממסך ההתחברות של Google (או מדף ההגדרות) בחזרה לפורום
+            if (e.KeyCode == Keys.Escape && (inAuth || inSettings) && web.CoreWebView2 != null) { e.Handled = true; BeginInvoke(new MethodInvoker(GoHome)); }
+        }
+
+        // בהפעלה עם Windows החלון נטען מחוץ למסך בלי לקחת את המיקוד מהתוכנה שהמשתמש עובד בה
+        protected override bool ShowWithoutActivation { get { return background; } }
+
+        /* ---------------- הורדות פעילות ---------------- */
+        bool downloadsConfirmed;
+        int mainDownloads; // הורדות של החלון הראשי (קובץ ייצוא)
+
+        bool ConfirmLosingDownloads(string question)
+        {
+            int n = DownloadForm.ActiveCount + mainDownloads;
+            if (n == 0 || selftest != null) return true;
+            return MessageBox.Show("יש הורדה שעדיין לא הסתיימה" + (n > 1 ? " (" + n + " הורדות)" : "") + ", והיא תבוטל.\r\n\r\n" + question,
+                "פורום אוצריא", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes;
+        }
+
         public MainForm(string selftestOut, bool startInBackground, EventWaitHandle showEvt)
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -437,12 +658,13 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
             userDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Otzaria Forum");
             appDir = ChooseAppDir();
+            Downloads.Init(userDir);
             Text = "פורום אוצריא";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { } // הסמל מוטמע ב-exe (בלי קובץ icon.ico נפרד)
             BackColor = Color.FromArgb(248, 241, 234);
-            MinimumSize = new Size(520, 600);
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            float scale = 1f; using (Graphics g = CreateGraphics()) { scale = g.DpiX / 96f; }
+            float scale = Dpi.Scale(this);
+            MinimumSize = new Size(Math.Min((int)(520 * scale), wa.Width), Math.Min((int)(600 * scale), wa.Height));
             Size = new Size(Math.Min((int)(1240 * scale), wa.Width - 40), Math.Min((int)(820 * scale), wa.Height - 40));
             StartPosition = FormStartPosition.CenterScreen;
             LoadWindowBounds();
@@ -453,7 +675,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 // מופע שני של התוכנה (או לחיצה על קיצור הדרך) מציג את החלון הקיים
                 ThreadPool.RegisterWaitForSingleObject(showEvent, delegate (object st, bool timedOut)
                 {
-                    try { if (IsHandleCreated) BeginInvoke(new MethodInvoker(ShowFromTray)); } catch (Exception) { }
+                    try { if (IsHandleCreated) BeginInvoke(new MethodInvoker(delegate { ShowFromTray(); TakeForwardedLink(); })); } catch (Exception) { }
                 }, null, -1, false);
             }
             if (background)
@@ -475,18 +697,17 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 };
             }
 
-            web = new WebView2();
-            web.Dock = DockStyle.Fill;
-            web.DefaultBackgroundColor = BackColor;
-            Controls.Add(web);
-
+            CreateWebView();
             KeyPreview = true;
-            KeyDown += delegate (object s, KeyEventArgs e)
+            KeyDown += OnEscape;
+            Load += async delegate
             {
-                // יציאה ממסך ההתחברות של Google בחזרה לפורום
-                if (e.KeyCode == Keys.Escape && (inAuth || inSettings) && web.CoreWebView2 != null) { inAuth = false; inSettings = false; web.CoreWebView2.Navigate(Entry); }
+                await InitAsync();
+                if (selftest != null || IsDisposed) return;
+                // בהפעלה שקטה ברקע לא קופצים חלונות: בדיקת העדכון נדחית עד שהמשתמש פותח את החלון
+                StartUpdateTimer();
+                if (startedHidden) updatePending = true; else await CheckForUpdateAsync(Check.Startup);
             };
-            Load += async delegate { await InitAsync(); };
             FormClosing += delegate (object s, FormClosingEventArgs e)
             {
                 // סגירת החלון על ידי המשתמש רק מסתירה למגש, כדי שההתראות ימשיכו להגיע. יציאה מלאה: "יציאה" בתפריט המגש
@@ -497,9 +718,86 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     HideToTray();
                     return;
                 }
+                if (e.CloseReason == CloseReason.UserClosing && !downloadsConfirmed && !ConfirmLosingDownloads("לצאת מהתוכנה בכל זאת?"))
+                {
+                    e.Cancel = true; quitting = false;
+                    return;
+                }
                 SaveWindowBounds();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             };
+        }
+
+        void CreateWebView()
+        {
+            web = new WebView2();
+            web.Dock = DockStyle.Fill;
+            web.DefaultBackgroundColor = BackColor;
+            web.KeyDown += OnEscape;
+            Controls.Add(web);
+            web.BringToFront();
+        }
+
+        /* ---------------- התאוששות מקריסה של הדפדפן הפנימי ---------------- */
+        DateTime failWindow;
+        int failCount;
+
+        void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            CoreWebView2ProcessFailedKind kind = e.ProcessFailedKind;
+            Log.Write("תהליך WebView2 נכשל: " + kind);
+            bool browser = kind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+            if (!browser && kind != CoreWebView2ProcessFailedKind.RenderProcessExited && kind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) return; // השאר מתאוששים לבד
+            if ((DateTime.UtcNow - failWindow).TotalMinutes > 2) { failWindow = DateTime.UtcNow; failCount = 0; }
+            failCount++;
+            if (kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive && failCount < 3) return; // ייתכן שהוא רק עסוק
+            if (failCount > 5) { Log.Write("יותר מדי כשלים, מפסיקים לנסות"); return; }
+            // אסור להחליף את הרכיב מתוך האירוע שלו
+            BeginInvoke(new MethodInvoker(async delegate
+            {
+                try
+                {
+                    uiReady = false;
+                    if (!browser) { GoHome(); return; }
+                    DownloadForm.CloseAll();
+                    mainDownloads = 0;
+                    Controls.Remove(web); web.Dispose();
+                    CreateWebView();
+                    await InitAsync();
+                }
+                catch (Exception ex) { Log.Error("התאוששות", ex); }
+            }));
+        }
+
+        // הורדה שמתחילה בחלון הראשי (קובץ ייצוא): קובץ הרצה מאושר עם אזהרה ורק מוצג בתיקייה
+        void OnMainDownload(object sender, CoreWebView2DownloadStartingEventArgs e)
+        {
+            CoreWebView2DownloadOperation op = e.DownloadOperation;
+            string file = e.ResultFilePath;
+            Action track = delegate
+            {
+                mainDownloads++;
+                op.StateChanged += delegate
+                {
+                    if (op.State == CoreWebView2DownloadState.InProgress) return;
+                    if (mainDownloads > 0) mainDownloads--;
+                    if (op.State != CoreWebView2DownloadState.Completed) return;
+                    Downloads.Add(file);
+                    if (FileKinds.IsDangerous(file)) Downloads.ShowInFolder(file);
+                };
+            };
+            if (!FileKinds.IsDangerous(file)) { track(); return; }
+            e.Handled = true;
+            CoreWebView2Deferral deferral = e.GetDeferral();
+            BeginInvoke(new MethodInvoker(delegate
+            {
+                try
+                {
+                    string host = ""; try { host = new Uri(op.Uri).Host; } catch (Exception) { }
+                    if (Downloads.Confirm(this, Path.GetFileName(file), host)) track(); else e.Cancel = true;
+                }
+                finally { deferral.Complete(); }
+            }));
         }
 
         async Task InitAsync()
@@ -514,6 +812,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             }
             catch (Exception ex)
             {
+                Log.Error("הפעלת WebView2", ex);
                 var r = MessageBox.Show(
                     "לא ניתן להפעיל את רכיב WebView2 הדרוש לאפליקציה.\r\nאפשר להתקין אותו בחינם מאתר מיקרוסופט.\r\n\r\nלפתוח את דף ההורדה?\r\n\r\n" + ex.Message,
                     "פורום אוצריא", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
@@ -529,12 +828,16 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             core.Settings.IsStatusBarEnabled = false;
             core.AddWebResourceRequestedFilter(Prefix + "*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnResource;
-            core.NavigationStarting += OnNavigationStarting;
+            core.NavigationStarting += delegate (object s, CoreWebView2NavigationStartingEventArgs e) { OnNavigationStarting(s, e); UpdateAuthBar(); };
+            core.ContentLoading += delegate { uiReady = false; StopUiWatch(); }; // מסמך חדש: ממתינים שוב ל-ready
+            core.ProcessFailed += OnProcessFailed;
+            core.DownloadStarting += OnMainDownload;
             core.WebMessageReceived += OnWebMessage;
-            core.NavigationCompleted += async delegate
+            core.NavigationCompleted += async delegate (object s, CoreWebView2NavigationCompletedEventArgs e)
             {
                 try
                 {
+                    if (e.IsSuccess && (core.Source ?? "").StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) WatchUiReady();
                     string cur = core.Source ?? "";
                     if (inSettings && !cur.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) await core.ExecuteScriptAsync(SettingsBarJs);
                 }
@@ -562,8 +865,6 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             }
             await BlockServiceWorkerAsync(core);
             core.Navigate(Entry);
-            // בהפעלה שקטה ברקע לא קופצים חלונות: בדיקת העדכון נדחית עד שהמשתמש פותח את החלון
-            if (selftest == null) { if (startedHidden) updatePending = true; else { var ignored = CheckForUpdateAsync(); } StartUpdateTimer(); }
         }
 
         // הפורום רושם Service Worker על /forum/ (למשל כשנפתח דף ההגדרות המלא). הוא מושך את הדפים ישר מהשרת ועוקף את
@@ -578,255 +879,6 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 await core.CallDevToolsProtocolMethodAsync("Storage.clearDataForOrigin", "{\"origin\":\"https://otzaria.org\",\"storageTypes\":\"service_workers,cache_storage\"}");
             }
             catch (Exception) { }
-        }
-
-        /* ---------------- עדכון התוכנה ---------------- */
-        // בכל הפעלה בודקים ב-GitHub Releases אם יצאה גרסה חדשה, ומציעים לעדכן. שגיאות רשת מתעלמים מהן בשקט.
-        static string ApiUrl { get { return "https://api.github.com/repos/" + AppInfo.Repo + "/releases/latest"; } }
-        static string ReleasePrefix { get { return "https://github.com/" + AppInfo.Repo + "/releases/download/"; } }
-
-        static WebClient NewClient()
-        {
-            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | ServicePointManager.SecurityProtocol; // TLS 1.2
-            var wc = new WebClient();
-            wc.Encoding = Encoding.UTF8;
-            wc.Headers[HttpRequestHeader.UserAgent] = "OtzariaForum/" + AppInfo.Version;
-            return wc;
-        }
-
-        // periodic: בדיקה חוזרת בזמן שהתוכנה רצה (זמן קצר אחרי ההפעלה, אחת לכמה שעות ובכל חזרה מהמגש). הממשק מתעדכן בשקט;
-        // עדכון מלא מוצע לכל היותר פעם ביום לכל גרסה, וכשהחלון מוסתר נשלחת התראה במקום לקפוץ עם חלון
-        DateTime lastUpdateCheck = DateTime.MinValue;
-        System.Windows.Forms.Timer updateTimer;
-        string askedVersion, notifiedVersion;
-        DateTime askedAt, notifiedAt;
-        void StartUpdateTimer()
-        {
-            if (selftest != null || updateTimer != null) return;
-            updateTimer = new System.Windows.Forms.Timer(); updateTimer.Interval = 5 * 60 * 1000; // בדיקה ראשונה אחרי 5 דקות (בהפעלה עם Windows אין בדיקה מיידית)
-            updateTimer.Tick += delegate { updateTimer.Interval = 3 * 60 * 60 * 1000; var ignored = CheckForUpdateAsync(true); };
-            updateTimer.Start();
-        }
-        async Task CheckForUpdateAsync(bool periodic = false)
-        {
-            try
-            {
-                if (periodic && (DateTime.UtcNow - lastUpdateCheck).TotalMinutes < 30) return;
-                lastUpdateCheck = DateTime.UtcNow;
-                await Task.Delay(periodic ? 100 : 4000); // לא מפריעים לטעינה הראשונית
-                string json = await Task.Run(() =>
-                {
-                    try { using (WebClient wc = NewClient()) { return wc.DownloadString(ApiUrl); } }
-                    catch (Exception) { return null; }
-                });
-                if (json == null) return;
-                Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9][0-9.]*)\"");
-                Match asset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+OtzariaForum-Setup\\.exe)\"");
-                Match uiAsset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+OtzariaForum-UI\\.zip)\"");
-                Version latest, current;
-                if (!tag.Success || !Version.TryParse(tag.Groups[1].Value, out latest) || !Version.TryParse(AppInfo.Version, out current)) return;
-                Version shown = current, ui = ActiveUiVersion();
-                if (ui != null && ui > shown) shown = ui;
-                if (latest <= shown) return;
-                // עדכון ממשק בלבד: קובץ קטן שמחליף את תיקיית הממשק בלי להתקין ובלי לסגור (כל עוד אינו דורש גרסת מעטפת חדשה יותר)
-                if (uiAsset.Success && uiSkipVersion != latest.ToString() && uiAsset.Groups[1].Value.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (await TryUiUpdateAsync(uiAsset.Groups[1].Value, latest, current)) return;
-                }
-                if (!asset.Success || latest <= current) return;
-                string url = asset.Groups[1].Value;
-                if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
-                string newVer = latest.ToString();
-                if (periodic)
-                {
-                    if (newVer == askedVersion && (DateTime.UtcNow - askedAt).TotalHours < 24) return; // כבר הוצע היום
-                    if (!Visible || WindowState == FormWindowState.Minimized)
-                    {
-                        updatePending = true; // העדכון יוצע כשהמשתמש יפתח את התוכנה (גם בלחיצה על ההתראה)
-                        if (newVer != notifiedVersion || (DateTime.UtcNow - notifiedAt).TotalHours >= 24)
-                        {
-                            notifiedVersion = newVer; notifiedAt = DateTime.UtcNow;
-                            ShowToast("יצאה גרסה חדשה", "גרסה " + newVer + " של פורום אוצריא מוכנה להתקנה. לחץ כאן לעדכון.", "", false);
-                        }
-                        return;
-                    }
-                }
-                askedVersion = newVer; askedAt = DateTime.UtcNow;
-                if (!await AskUpdateAsync(latest, current)) return;
-                await DownloadAndInstallAsync(url);
-            }
-            catch (Exception) { }
-        }
-
-        // ---- עדכון ממשק בלי להחליף את ה-exe ----
-        // הממשק המעודכן נשמר ב-%LOCALAPPDATA%\Otzaria Forum\ui\<גרסה>, והקובץ current.txt מצביע עליו.
-        // משתמשים בו רק אם הגרסה שלו חדשה מגרסת ה-exe והוא לא דורש מעטפת חדשה יותר (minHost ב-ui.json).
-        string UiRoot { get { return Path.Combine(userDir, "ui"); } }
-        static bool ReadUiMeta(string json, out Version v, out Version minHost)
-        {
-            v = null; minHost = null;
-            Match mv = Regex.Match(json, "\"version\"\\s*:\\s*\"([0-9][0-9.]*)\""), mm = Regex.Match(json, "\"minHost\"\\s*:\\s*\"([0-9][0-9.]*)\"");
-            return mv.Success && mm.Success && Version.TryParse(mv.Groups[1].Value, out v) && Version.TryParse(mm.Groups[1].Value, out minHost);
-        }
-        string ChooseAppDir()
-        {
-            string def = Path.Combine(baseDir, "app");
-            try
-            {
-                string ptr = Path.Combine(UiRoot, "current.txt");
-                if (!File.Exists(ptr)) return def;
-                string name = File.ReadAllText(ptr).Trim();
-                if (!Regex.IsMatch(name, "^[0-9][0-9.]*$")) return def;
-                string dir = Path.Combine(UiRoot, name), meta = Path.Combine(dir, "ui.json");
-                Version v, min, exe;
-                if (File.Exists(meta) && File.Exists(Path.Combine(dir, "index.html")) && ReadUiMeta(File.ReadAllText(meta, Encoding.UTF8), out v, out min)
-                    && Version.TryParse(AppInfo.Version, out exe) && v > exe && min <= exe)
-                {
-                    CleanOldUi(name);
-                    return dir;
-                }
-            }
-            catch (Exception) { }
-            return def;
-        }
-        Version ActiveUiVersion()
-        {
-            try
-            {
-                if (Path.GetFullPath(appDir).TrimEnd('\\') == Path.GetFullPath(Path.Combine(baseDir, "app")).TrimEnd('\\')) return null;
-                Version v, min;
-                return ReadUiMeta(File.ReadAllText(Path.Combine(appDir, "ui.json"), Encoding.UTF8), out v, out min) ? v : null;
-            }
-            catch (Exception) { return null; }
-        }
-        void CleanOldUi(string keep)
-        {
-            try { foreach (string d in Directory.GetDirectories(UiRoot)) if (!string.Equals(Path.GetFileName(d), keep, StringComparison.OrdinalIgnoreCase)) { try { Directory.Delete(d, true); } catch (Exception) { } } }
-            catch (Exception) { }
-        }
-        // גרסת ממשק שהורדה ונדחתה (למשל דורשת מעטפת חדשה): לא מורידים אותה שוב בכל בדיקה תקופתית באותה הפעלה
-        string uiSkipVersion;
-        async Task<bool> TryUiUpdateAsync(string url, Version latest, Version exe)
-        {
-            try
-            {
-                byte[] zip = await Task.Run(() =>
-                {
-                    try { using (WebClient wc = NewClient()) { return wc.DownloadData(url); } } catch (Exception) { return null; }
-                });
-                if (zip == null || zip.Length < 1024 || zip.Length > 8 * 1024 * 1024) return false;
-                string ver = latest.ToString(), dir = Path.Combine(UiRoot, ver), tmp = Path.Combine(UiRoot, "tmp-" + ver);
-                bool ok = await Task.Run(() =>
-                {
-                    try
-                    {
-                        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-                        Directory.CreateDirectory(tmp);
-                        using (ZipArchive za = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
-                        {
-                            ZipArchiveEntry me = za.GetEntry("ui.json");
-                            if (me == null) return false;
-                            Version v, min;
-                            string meta; using (StreamReader sr = new StreamReader(me.Open(), Encoding.UTF8)) { meta = sr.ReadToEnd(); }
-                            if (!ReadUiMeta(meta, out v, out min) || v != latest || min > exe) return false; // דורש מעטפת חדשה: צריך עדכון מלא
-                            foreach (ZipArchiveEntry en in za.Entries)
-                            {
-                                if (en.Length == 0 || en.FullName.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0) continue; // קבצים שטוחים בלבד
-                                string ext = Path.GetExtension(en.Name).ToLowerInvariant();
-                                if (ext != ".html" && ext != ".js" && ext != ".css" && ext != ".json" && ext != ".svg" && ext != ".png") continue;
-                                if (en.Length > 4 * 1024 * 1024) return false;
-                                en.ExtractToFile(Path.Combine(tmp, en.Name), true);
-                            }
-                        }
-                        foreach (string must in new string[] { "index.html", "app.js", "app.css", "ui.json" }) if (!File.Exists(Path.Combine(tmp, must))) return false;
-                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
-                        Directory.Move(tmp, dir);
-                        File.WriteAllText(Path.Combine(UiRoot, "current.txt"), ver);
-                        return true;
-                    }
-                    catch (Exception) { return false; }
-                });
-                if (!ok) { uiSkipVersion = ver; try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch (Exception) { } return false; }
-                appDir = dir;
-                CleanOldUi(ver);
-                // חלון מוסתר: טוענים מחדש מיד. חלון פתוח: לא קוטעים את המשתמש, מודיעים לו (או שייטען בפעם הבאה)
-                if (!Visible) { try { web.CoreWebView2.Reload(); } catch (Exception) { uiStale = true; } }
-                else if (WindowState == FormWindowState.Minimized) uiStale = true;
-                else PostToPage("uiupdated");
-                return true;
-            }
-            catch (Exception) { return false; }
-        }
-
-        // ---- חלון "עדכון זמין" בעיצוב התוכנה ----
-        // המארח שולח לממשק upd:ask:<חדשה>|<נוכחית>, הממשק מציג חלון ומשיב upd:ack (הוצג) ואז upd:yes או upd:no.
-        // אם הממשק לא אישר תוך 3 שניות (למשל לא נטען), נופלים לחלון Windows רגיל.
-        TaskCompletionSource<bool> updAck;
-        TaskCompletionSource<string> updAnswer;
-        bool updUi;
-        async Task<bool> AskUpdateAsync(Version latest, Version current)
-        {
-            updUi = false;
-            updAck = new TaskCompletionSource<bool>(); updAnswer = new TaskCompletionSource<string>();
-            PostToPage("upd:ask:" + latest + "|" + current);
-            Task first = await Task.WhenAny(updAck.Task, Task.Delay(3000));
-            if (first == updAck.Task) { updUi = true; return (await updAnswer.Task) == "yes"; }
-            DialogResult r = MessageBox.Show(
-                "יצאה גרסה חדשה של פורום אוצריא: " + latest + " (הגרסה שלך: " + current + ").\r\n\r\nלעדכן עכשיו? האפליקציה תיסגר ותיפתח מחדש בגרסה החדשה.",
-                "עדכון זמין", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
-                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
-            return r == DialogResult.Yes;
-        }
-        void UpdateFailed(string msg)
-        {
-            if (updUi) { PostToPage("upd:err:" + (msg ?? "").Replace("\r", " ").Replace("\n", " ")); return; }
-            if (MessageBox.Show("הורדת העדכון נכשלה:\r\n" + msg + "\r\n\r\nלפתוח את דף ההורדה בדפדפן?", "פורום אוצריא",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
-                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes)
-                OpenExternal("https://github.com/" + AppInfo.Repo + "/releases/latest");
-        }
-
-        async Task DownloadAndInstallAsync(string url)
-        {
-            string title = Text;
-            string dir = Path.Combine(Path.GetTempPath(), "OtzariaForum-Update");
-            string file = Path.Combine(dir, "OtzariaForum-Setup.exe");
-            try
-            {
-                Directory.CreateDirectory(dir);
-                if (!updUi) { Text = "מוריד עדכון..."; UseWaitCursor = true; }
-                int lastPct = -1;
-                using (WebClient wc = NewClient())
-                {
-                    wc.DownloadProgressChanged += delegate (object s2, DownloadProgressChangedEventArgs e2)
-                    {
-                        if (updUi && e2.ProgressPercentage != lastPct) { lastPct = e2.ProgressPercentage; PostToPage("upd:prog:" + lastPct); }
-                    };
-                    await wc.DownloadFileTaskAsync(new Uri(url), file);
-                }
-                if (new FileInfo(file).Length < 100 * 1024) throw new IOException("הקובץ שהורד אינו תקין");
-            }
-            catch (Exception ex)
-            {
-                UseWaitCursor = false; Text = title;
-                UpdateFailed(ex.Message);
-                return;
-            }
-            UseWaitCursor = false;
-            try
-            {
-                PostToPage("upd:install");
-                var psi = new ProcessStartInfo(file, "/update");
-                psi.UseShellExecute = true;
-                Process.Start(psi);
-            }
-            catch (Exception ex)
-            {
-                Text = title;
-                UpdateFailed("לא ניתן להפעיל את העדכון: " + ex.Message);
-                return;
-            }
-            Quit(); // ההתקנה השקטה תתקין ותפתח את האפליקציה מחדש
         }
 
         // מגיש את קבצי הממשק מהתיקייה app ליד ה-exe
@@ -903,10 +955,20 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             else OpenExternal(u);
         }
 
+        bool confirmingDownload;
         // הורדת קובץ בחלון של התוכנה. BeginInvoke: אסור ליצור דפדפן פנימי מתוך אירוע של הדפדפן
         void DownloadInApp(string url)
         {
-            BeginInvoke(new MethodInvoker(delegate { DownloadForm.Start(env, url, this, PostToPage, delegate { return !inSettings; }); }));
+            BeginInvoke(new MethodInvoker(delegate
+            {
+                if (confirmingDownload) return; // דף שמבקש הרבה הורדות לא יערום חלונות
+                string name = "קובץ", host = "";
+                try { Uri u = new Uri(url); host = u.Host; name = Path.GetFileName(Uri.UnescapeDataString(u.AbsolutePath)); } catch (Exception) { }
+                confirmingDownload = true;
+                bool yes;
+                try { yes = Downloads.Confirm(this, name, host); } finally { confirmingDownload = false; }
+                if (yes) DownloadForm.Start(env, url, this, PostToPage, delegate { return !inSettings; }, FileKinds.IsDangerous(name));
+            }));
         }
 
         static void OpenExternal(string uri)

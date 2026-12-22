@@ -16,7 +16,7 @@ on:
         required: false
         type: string
       ui_only:
-        description: 'עדכון ממשק בלבד (בלי exe ובלי מתקין): האפליקציות המותקנות מקבלות אותו בשקט. מתאים כשלא השתנה host/host.cs'
+        description: 'עדכון ממשק בלבד (בלי exe ובלי מתקין): האפליקציות המותקנות מקבלות אותו בשקט. מתאים כשלא השתנה דבר בתיקייה host'
         required: false
         type: boolean
         default: false
@@ -102,6 +102,10 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'release\OtzariaForum-Setup.exe')) { throw 'לא נמצא מתקין קודם לצרף לגרסת הממשק. פרסם קודם גרסה מלאה.' }
           }
           $files = @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip', 'release\OtzariaForum.user.js')
+          # חתימות SHA-256: התוכנה מאמתת מולן את מה שהורידה לפני שהיא משתמשת בו
+          $sums = foreach ($f in $files) { '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
+          Set-Content 'release\SHA256SUMS.txt' $sums -Encoding ascii
+          $files += 'release\SHA256SUMS.txt'
           $ra = @("v$($env:VERSION)") + $files + @('--target', $sha, '--title', "גרסה $($env:VERSION)")
           if ($env:NOTES) { $ra += @('--notes', $env:NOTES) } else { $ra += '--generate-notes' }
           if ($env:PRERELEASE -eq 'true') { $ra += '--prerelease' }

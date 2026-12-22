@@ -22,6 +22,32 @@ namespace OtzariaForum
         public const string Repo = "yeuda-zaksh/otzaria-forum-app";
     }
 
+    // רישום הקישורים otzaria-forum:// למשתמש הנוכחי (המתקין רושם ומסיר)
+    public static class UrlProtocol
+    {
+        const string Key = @"Software\Classes\otzaria-forum";
+
+        public static void Register(string exePath)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key))
+                {
+                    k.SetValue("", "URL:Otzaria Forum");
+                    k.SetValue("URL Protocol", "");
+                    using (RegistryKey i = k.CreateSubKey("DefaultIcon")) i.SetValue("", "\"" + exePath + "\",0");
+                    using (RegistryKey c = k.CreateSubKey(@"shell\open\command")) c.SetValue("", "\"" + exePath + "\" --url \"%1\"");
+                }
+            }
+            catch (Exception) { }
+        }
+
+        public static void Unregister()
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree(Key, false); } catch (Exception) { }
+        }
+    }
+
     // הפעלה עם Windows: קיצור דרך בתיקיית Startup של המשתמש (בלי הרשאות מנהל), והאפליקציה נפתחת ישר למגש (--background).
     // בעבר נעשה שימוש בערך תחת HKCU\...\Run. הוא עדיין מזוהה (תאימות לאחור) ומוסר כשמשנים את ההגדרה או מעדכנים.
     public static class Autostart

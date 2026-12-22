@@ -101,51 +101,67 @@ namespace OtzariaSetup
             st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
         }
 
+        static string StagingDir { get { return InstallDir + ".new"; } }
+        static string BackupDir { get { return InstallDir + ".old"; } }
+
+        static void DeleteTree(string dir)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch (Exception) { }
+        }
+
         public static void Install(bool desktop, bool startMenu, bool autostart, Action<int, string> progress)
         {
-            string dir = InstallDir;
+            string dir = InstallDir, staging = StagingDir;
             progress(5, "מכין את ההתקנה...");
-            if (Directory.Exists(dir))
-            {
-                try { Directory.Delete(dir, true); } catch (Exception) { /* קבצים נעולים - ידרסו */ }
-            }
-            Directory.CreateDirectory(dir);
+            DeleteTree(staging);
+            DeleteTree(BackupDir);
+            Directory.CreateDirectory(staging);
 
+            // פורסים קודם לתיקייה זמנית: אם משהו נכשל, ההתקנה הקיימת נשארת כמו שהיא
             Assembly asm = Assembly.GetExecutingAssembly();
-            using (Stream rs = asm.GetManifestResourceStream("payload.zip"))
+            try
             {
-                if (rs == null) throw new InvalidOperationException("קובץ ההתקנה פגום (חסר payload).");
-                using (MemoryStream ms = new MemoryStream())
+                using (Stream rs = asm.GetManifestResourceStream("payload.zip"))
                 {
-                    rs.CopyTo(ms);
-                    ms.Position = 0;
-                    using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Read))
+                    if (rs == null) throw new InvalidOperationException("קובץ ההתקנה פגום (חסר payload).");
+                    using (MemoryStream ms = new MemoryStream())
                     {
-                        string root = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
-                        int total = zip.Entries.Count, i = 0;
-                        foreach (ZipArchiveEntry e in zip.Entries)
+                        rs.CopyTo(ms);
+                        ms.Position = 0;
+                        using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Read))
                         {
-                            i++;
-                            string name = e.FullName.Replace('/', Path.DirectorySeparatorChar);
-                            if (name.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
-                            string target = Path.GetFullPath(Path.Combine(dir, name));
-                            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // הגנה מפני נתיבים זדוניים
-                            Directory.CreateDirectory(Path.GetDirectoryName(target));
-                            e.ExtractToFile(target, true);
-                            progress(10 + 70 * i / Math.Max(total, 1), "מעתיק קבצים...");
+                            string root = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+                            int total = zip.Entries.Count, i = 0;
+                            foreach (ZipArchiveEntry e in zip.Entries)
+                            {
+                                i++;
+                                string name = e.FullName.Replace('/', Path.DirectorySeparatorChar);
+                                if (name.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
+                                string target = Path.GetFullPath(Path.Combine(staging, name));
+                                if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // הגנה מפני נתיבים זדוניים
+                                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                                e.ExtractToFile(target, true);
+                                progress(10 + 70 * i / Math.Max(total, 1), "מעתיק קבצים...");
+                            }
                         }
                     }
                 }
+                if (!File.Exists(Path.Combine(staging, ExeName))) throw new InvalidOperationException("קובץ ההתקנה פגום (חסרה התוכנה).");
+                File.Copy(asm.Location, Path.Combine(staging, "uninstall.exe"), true);
+                Swap(staging, dir);
             }
+            finally { DeleteTree(staging); }
+            DeleteTree(BackupDir);
 
+            // uninstall.exe כבר הוחלף יחד עם שאר הקבצים. העתקה נוספת הייתה נכשלת כשמריצים את ההתקנה מתוך uninstall.exe עצמו
             progress(85, "יוצר קיצורי דרך...");
-            File.Copy(asm.Location, Path.Combine(dir, "uninstall.exe"), true);
             string exe = InstalledExe;
             string icon = exe; // הסמל מוטמע ב-exe
             if (startMenu) { try { MakeLink(StartMenuLink, exe, icon, AppName); } catch (Exception) { } }
             if (desktop) { try { MakeLink(DesktopLink, exe, icon, AppName); } catch (Exception) { } }
             SaveShortcutChoices(desktop, startMenu);
             SetAutostart(autostart);
+            OtzariaForum.UrlProtocol.Register(exe);
 
             progress(92, "רושם את האפליקציה במערכת...");
             long bytes = 0;
@@ -167,15 +183,74 @@ namespace OtzariaSetup
             progress(100, "ההתקנה הושלמה");
         }
 
+        // מחליפים את ההתקנה הישנה בחדשה. קודם החלפת תיקייה שלמה; אם היא תפוסה, קובץ-קובץ עם שחזור בכישלון
+        static void Swap(string staging, string dir)
+        {
+            string backup = BackupDir;
+            if (!Directory.Exists(dir)) { Directory.Move(staging, dir); return; }
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try { Directory.Move(dir, backup); }
+                catch (Exception) { System.Threading.Thread.Sleep(400); continue; }
+                try { Directory.Move(staging, dir); return; }
+                catch (Exception) { Directory.Move(backup, dir); throw; }
+            }
+            var replaced = new System.Collections.Generic.List<string>();
+            var added = new System.Collections.Generic.List<string>();
+            try
+            {
+                foreach (string source in Directory.GetFiles(staging, "*", SearchOption.AllDirectories))
+                {
+                    string rel = source.Substring(staging.Length + 1);
+                    string target = Path.Combine(dir, rel), old = Path.Combine(backup, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    if (File.Exists(target))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(old));
+                        File.Move(target, old);
+                        replaced.Add(rel);
+                    }
+                    else added.Add(rel);
+                    File.Move(source, target);
+                }
+            }
+            catch (Exception)
+            {
+                foreach (string rel in added) { try { File.Delete(Path.Combine(dir, rel)); } catch (Exception) { } }
+                foreach (string rel in replaced)
+                {
+                    try { string target = Path.Combine(dir, rel); if (File.Exists(target)) File.Delete(target); File.Move(Path.Combine(backup, rel), target); }
+                    catch (Exception) { }
+                }
+                throw;
+            }
+        }
+
+        // תהליכי WebView2 ממשיכים להחזיק את קבצי העוגיות רגע אחרי סגירת התוכנה: מנסים שוב. false = נשארו נתונים
+        static bool DeleteUserData()
+        {
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                try { if (Directory.Exists(UserDataDir)) Directory.Delete(UserDataDir, true); return true; }
+                catch (Exception) { System.Threading.Thread.Sleep(500); }
+            }
+            return false;
+        }
+
+        public static bool UserDataLeft;
+
         public static void Uninstall()
         {
             KillApp();
             try { File.Delete(StartMenuLink); } catch (Exception) { }
             try { File.Delete(DesktopLink); } catch (Exception) { }
             SetAutostart(false);
+            OtzariaForum.UrlProtocol.Unregister();
             try { Registry.CurrentUser.DeleteSubKeyTree(RegPath, false); } catch (Exception) { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\AppUserModelId\OtzariaForum.App", false); } catch (Exception) { } // רישום ההתראות (toast.cs)
-            try { if (Directory.Exists(UserDataDir)) Directory.Delete(UserDataDir, true); } catch (Exception) { }
+            UserDataLeft = !DeleteUserData();
+            DeleteTree(StagingDir);
+            DeleteTree(BackupDir);
             // מוחקים את כל תיקיית ההתקנה חוץ מהקובץ שרץ כעת (uninstall.exe): אי אפשר למחוק קובץ שרץ, ובכוונה לא מפעילים תהליך חיצוני
             // (cmd/ping) כדי למחוק אותו. הוא נשאר בתיקייה קטנה, ונדרס בהתקנה הבאה.
             try
@@ -461,9 +536,14 @@ namespace OtzariaSetup
 
     static class Program
     {
+        // המניפסט משותף עם התוכנה (PerMonitorV2), אבל חלון המתקין בגודל קבוע: מתאימים אותו ל-DPI של המערכת
+        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
         [STAThread]
         static int Main(string[] args)
         {
+            try { SetThreadDpiAwarenessContext((IntPtr)(-2)); } catch (Exception) { } // Windows 10 1607 ומעלה
+            try { Directory.SetCurrentDirectory(Path.GetTempPath()); } catch (Exception) { } // שלא נחזיק את תיקיית ההתקנה
             bool quiet = false, uninstall = false, update = false, noAutostart = false;
             foreach (string a in args)
             {
@@ -481,7 +561,7 @@ namespace OtzariaSetup
                 if (!quiet && Core.Ask("להסיר את " + Core.AppName + " מהמחשב?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
                 try { Core.Uninstall(); }
                 catch (Exception ex) { if (!quiet) Core.Ask("ההסרה נכשלה:\r\n" + ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Error); return 2; }
-                if (!quiet) Core.Ask(Core.AppName + " הוסרה מהמחשב.", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (!quiet) Core.Ask(Core.AppName + " הוסרה מהמחשב." + (Core.UserDataLeft ? "\r\n\r\nחלק מנתוני ההתחברות היו תפוסים ולא נמחקו. אפשר למחוק ידנית את התיקייה:\r\n\u2066" + Core.UserDataDir + "\u2069" : ""), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }
 

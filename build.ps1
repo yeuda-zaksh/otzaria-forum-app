@@ -44,7 +44,7 @@ if ($UiOnly) { return }
 Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force dist\app | Out-Null
 & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /out:dist\OtzariaForum.exe /win32icon:$ico /win32manifest:host\app.manifest `
-  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Runtime.dll /r:System.Runtime.InteropServices.WindowsRuntime.dll /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Data.winmd" /r:"$winmd\Windows.UI.winmd" host\host.cs host\download.cs host\toast.cs host\version.cs
+  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll /r:System.Runtime.dll /r:System.Runtime.InteropServices.WindowsRuntime.dll /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Data.winmd" /r:"$winmd\Windows.UI.winmd" host\host.cs host\update.cs host\util.cs host\download.cs host\toast.cs host\version.cs
 if ($LASTEXITCODE -ne 0) { throw 'קימפול האפליקציה נכשל' }
 Copy-Item "$wv\lib\net462\Microsoft.Web.WebView2.Core.dll", "$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$wv\runtimes\win-x64\native\WebView2Loader.dll" dist\
 Copy-Item app\index.html, app\app.css, app\app.js dist\app\

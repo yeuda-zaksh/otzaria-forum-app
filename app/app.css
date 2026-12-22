@@ -720,6 +720,11 @@ html.host .mbar { top: var(--tb); }
 html.host .chatapp { height: calc(100vh - var(--tb)); height: calc(100dvh - var(--tb)); }
 @media (max-width: 820px) { html.host .chatapp { height: calc(100dvh - 56px - var(--tb)); } }
 html.host .side-top { -webkit-app-region: no-drag; }
+html.host .boot { min-height: calc(100vh - var(--tb)); min-height: calc(100dvh - var(--tb)); }
+.boot p { margin: 0; text-align: center; padding: 0 20px; }
+.boot.shabbat h1 { margin: 0; font-size: clamp(3rem, 10vw, 7rem); color: var(--ink); text-align: center; }
+.boot img.sh-logo { height: clamp(80px, 15vh, 150px); }
+.boot img.sh-img { height: auto; max-height: 40vh; max-width: 80%; object-fit: contain; border-radius: 10px; }
 
 /* ---------- עריכה ומחיקה של הודעות צ'אט ---------- */
 .macts { display: inline-flex; gap: 2px; margin-inline-start: 4px; opacity: 0; transition: opacity .15s; }
@@ -838,3 +843,98 @@ html.host .side-top { -webkit-app-region: no-drag; }
 .swatch.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; text-shadow: 0 0 3px rgba(0,0,0,.8); }
 .swatch.custom { --sw: conic-gradient(#f44336, #ffeb3b, #4caf50, #00bcd4, #3f51b5, #9c27b0, #f44336); overflow: hidden; }
 .swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+/* תגובה ל-, תגובות, חתימה ואירועי נושא */
+.av-wrap { position: relative; flex: none; }
+.ondot { position: absolute; inset-inline-end: 0; bottom: 1px; width: 12px; height: 12px; border-radius: 50%; background: #3c9d4e; border: 2px solid var(--card); }
+.ondot.away { background: #d99a1e; }
+.replyto { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: -4px 0 10px; }
+.replyto .peek { width: 100%; }
+.peek, .replies .reply { border-inline-start: 3px solid var(--gold); background: var(--c1); border-radius: var(--r); padding: 10px 14px; font-size: 14.5px; }
+.peek { max-height: 260px; overflow: auto; }
+.replies { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.sig { margin-top: 14px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--ink3); max-height: 110px; overflow: auto; }
+.sig img { max-height: 80px; }
+.tevents { display: flex; flex-direction: column; gap: 6px; }
+.tevent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px; font-size: 13.5px; color: var(--ink3); }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.thumbs img { width: 120px; height: 90px; object-fit: cover; cursor: zoom-in; }
+.thumbrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.thumbprev { display: flex; align-items: center; gap: 8px; }
+.thumbprev img { max-width: 120px; max-height: 80px; border-radius: 8px; }
+
+/* קוד, לשוניות קוד ותמונה מוגדלת */
+.codebox { position: relative; margin: 0 0 .9em; }
+.codebox pre { margin: 0; }
+.copycode { position: absolute; top: 6px; right: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink2); font: inherit; font-size: 12px; padding: 2px 10px; cursor: pointer; opacity: .55; }
+.codebox:hover .copycode, .copycode:focus-visible { opacity: 1; }
+.hl-c { color: var(--ink3); font-style: italic; }
+.hl-s { color: #2f7a3c; }
+.hl-n { color: #9a4f0c; }
+.hl-k { color: #6a3fa0; font-weight: 600; }
+[data-theme="dark"] .hl-s { color: #9bd4a0; }
+[data-theme="dark"] .hl-n { color: #f0b27a; }
+[data-theme="dark"] .hl-k { color: #c9a8f5; }
+.prose .nav-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.prose .nav-tabs .nav-link { border: 0; border-radius: 8px; background: var(--c1); color: var(--ink2); font: inherit; font-size: 13.5px; padding: 4px 12px; cursor: pointer; }
+.prose .nav-tabs .nav-link.active { background: var(--pri); color: var(--on-pri); }
+.prose .tab-content > .tab-pane:not(.active) { display: none; }
+.post .prose img:not(.emoji):not(a img) { cursor: zoom-in; }
+#lbox { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: rgba(0,0,0,.85); }
+#lbox img { max-width: 100%; max-height: calc(100% - 56px); object-fit: contain; }
+.lbox-bar { display: flex; gap: 8px; }
+.host #lbox { top: 40px; }
+
+/* סינון, מיון וחיפוש */
+.listbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.listbar .tabs { margin-bottom: 0; }
+.tabs.sub a { padding: 5px 12px; font-size: 13.5px; }
+.thead .listbar { margin-bottom: 0; }
+.navsel-l { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; font-size: 13.5px; color: var(--ink2); }
+.thead .navsel-l { margin-inline-start: 0; }
+.navsel { font: inherit; font-size: 13.5px; padding: 5px 10px; border-radius: var(--r); border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.sfind { margin-bottom: 18px; padding: 16px 18px; }
+.sfind-q { display: flex; gap: 8px; }
+.sfind-q input { flex: 1; min-width: 0; }
+.sfind summary { cursor: pointer; color: var(--ink2); font-size: 14px; }
+.sfind-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; }
+
+/* ---- צ'אט קבוצתי, בחירת משתמשים, קיצורים, קבצים, גודל כתב ---- */
+.chat-tools { display: flex; gap: 2px; margin-inline-start: auto; }
+.ondot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2e9e4f; flex: none; }
+.typing { min-height: 20px; padding: 0 20px; font-size: 13px; }
+.replybar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; margin-bottom: 6px; border-inline-start: 3px solid var(--gold); background: var(--c1); border-radius: var(--r); font-size: 13.5px; }
+.replybar[hidden] { display: none; }
+.replybar span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mquote { display: flex; flex-direction: column; width: 100%; max-width: 320px; margin-bottom: 6px; padding: 4px 10px; border: 0; border-inline-start: 3px solid var(--gold); border-radius: 8px; background: color-mix(in srgb, var(--card) 70%, transparent); color: var(--ink2); font-size: 13px; text-align: start; cursor: pointer; }
+.mquote span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.msg.flash .bub { outline: 2px solid var(--pri); }
+.clist-acts { display: flex; gap: 8px; padding: 0 14px 8px; flex-wrap: wrap; }
+.clist-acts .btn { font-size: 13px; padding: 5px 10px; }
+.upsel { margin: 0; }
+.upsel:not(:empty) { margin-bottom: 8px; }
+.upchip button { border: 0; background: transparent; padding: 0; cursor: pointer; display: inline-grid; place-items: center; color: inherit; }
+.msghit { display: block; }
+.forklist { max-height: 36vh; overflow-y: auto; }
+.qitem { margin-bottom: 14px; }
+.post.kbsel, .trow.kbsel { outline: 2px solid var(--pri); outline-offset: -2px; }
+kbd { min-width: 34px; padding: 2px 8px; border: 1px solid var(--outline); border-radius: 6px; background: var(--c1); font-size: 13px; text-align: center; }
+#ebox { z-index: 120; min-width: 200px; }
+#ebox .eitem { flex-wrap: nowrap; }
+#ebox .eitem.on { background: var(--sec); color: var(--on-sec); }
+.upgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.upcard { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0; padding: 10px; }
+.upcard img { width: 100%; height: 110px; object-fit: cover; border-radius: var(--r); }
+.upcard figcaption { max-width: 100%; font-size: 12.5px; overflow-wrap: anywhere; text-align: center; }
+.covtools { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px 0; }
+.covtools .btn { font-size: 13px; padding: 5px 10px; }
+#offbar { padding: 8px 16px; background: var(--c3); color: var(--ink); text-align: center; font-weight: 600; font-size: 14px; }
+html[data-fs] .prose { font-size: calc(16.5px * var(--fs)); }
+html[data-fs] .bub .prose { font-size: calc(15px * var(--fs)); }
+html[data-fs] .prose.small, html[data-fs] .tprev .prose { font-size: calc(14px * var(--fs)); }
+html[data-fs] textarea { font-size: calc(16px * var(--fs)); }
+html[data-fs="0.9"] { --fs: .9; }
+html[data-fs="1.15"] { --fs: 1.15; }
+html[data-fs="1.3"] { --fs: 1.3; }
+a.reply { display: block; color: var(--ink); }
+.trow-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 8px; align-self: center; }
