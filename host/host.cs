@@ -377,18 +377,45 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             }
         }
 
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hWnd, int flags);
+        [StructLayout(LayoutKind.Sequential)] struct MINMAXINFO { public Point ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
+
+        static bool MaximizedArea(IntPtr monitor, out RECT screen, out RECT work)
+        {
+            var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            bool ok = GetMonitorInfo(monitor, ref mi);
+            screen = mi.rcMonitor; work = mi.rcWork;
+            // שורת משימות שמוסתרת אוטומטית: משאירים פיקסל בתחתית כדי שאפשר יהיה להעלות אותה
+            if (ok && work.Top == screen.Top && work.Bottom == screen.Bottom && work.Left == screen.Left && work.Right == screen.Right) work.Bottom -= 1;
+            return ok;
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                // כל החלון הוא אזור הלקוח. מוגדל: Windows חורג מהמסך בעובי המסגרת, לכן מצמצמים לשטח העבודה של הצג שבו החלון
+                // כל החלון הוא אזור הלקוח. מוגדל: מצמצמים לשטח העבודה של הצג שבו החלון
                 if (IsZoomed(m.HWnd))
                 {
                     RECT r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
-                    var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
-                    if (GetMonitorInfo(MonitorFromRect(ref r, 2 /* MONITOR_DEFAULTTONEAREST */), ref mi)) Marshal.StructureToPtr(mi.rcWork, m.LParam, false);
+                    RECT screen, work;
+                    if (MaximizedArea(MonitorFromRect(ref r, 2 /* MONITOR_DEFAULTTONEAREST */), out screen, out work)) Marshal.StructureToPtr(work, m.LParam, false);
                 }
                 m.Result = IntPtr.Zero; return;
+            }
+            if (m.Msg == 0x0024 /* WM_GETMINMAXINFO */)
+            {
+                // גם מלבן החלון עצמו חייב להיות שטח העבודה: אחרת החלון המוגדל יושב על שורת המשימות ומגש המערכת
+                base.WndProc(ref m);
+                RECT screen, work;
+                if (MaximizedArea(MonitorFromWindow(m.HWnd, 2), out screen, out work))
+                {
+                    var mm = (MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(MINMAXINFO));
+                    mm.ptMaxPosition = new Point(work.Left - screen.Left, work.Top - screen.Top);
+                    mm.ptMaxSize = new Point(work.Right - work.Left, work.Bottom - work.Top);
+                    Marshal.StructureToPtr(mm, m.LParam, false);
+                }
+                return;
             }
             if (m.Msg == 0x02E0 /* WM_DPICHANGED */ && WindowState == FormWindowState.Normal)
             {
