@@ -542,7 +542,8 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             core.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
             {
                 e.Handled = true;
-                OpenExternal(e.Uri);
+                if (DownloadForm.IsFileLink(e.Uri)) DownloadInApp(e.Uri);
+                else OpenExternal(e.Uri);
             };
             core.DocumentTitleChanged += delegate
             {
@@ -897,7 +898,14 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 }
             }
             e.Cancel = true;
-            OpenExternal(u);
+            if (DownloadForm.IsFileLink(u)) DownloadInApp(u);
+            else OpenExternal(u);
+        }
+
+        // הורדת קובץ בחלון של התוכנה. BeginInvoke: אסור ליצור דפדפן פנימי מתוך אירוע של הדפדפן
+        void DownloadInApp(string url)
+        {
+            BeginInvoke(new MethodInvoker(delegate { new DownloadForm(env, url, Icon).Show(); }));
         }
 
         static void OpenExternal(string uri)
