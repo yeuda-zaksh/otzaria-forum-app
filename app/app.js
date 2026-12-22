@@ -16,7 +16,10 @@
   const hostMsg = m => { if (SCRIPT) return SCRIPT.post(m); try { window.chrome.webview.postMessage(m); } catch (e) { /* בדפדפן רגיל אין חלון לשלוט בו */ } };
   if (HOST) document.documentElement.classList.add('host');
   const HCFG = { notify: true, autostart: false, tray: true }; // הגדרות התוכנה (מגיעות מהמארח)
-  const userActive = () => document.hasFocus() || !!(SCRIPT && SCRIPT.otherTabFocused());
+  // בתוכנה document.hasFocus() נשאר לפעמים true גם כשהחלון ממוזער או מאחורי תוכנה אחרת, ולכן המארח מדווח אם החלון בחזית
+  let hostFg = null;
+  const inFront = () => hostFg === null ? document.hasFocus() : hostFg;
+  const userActive = () => inFront() || !!(SCRIPT && SCRIPT.otherTabFocused());
   const WINBAR = HOST ? `<div class="winbar" id="winbar" aria-label="סרגל חלון"><div class="wctl">
       <button class="wbtn wclose" data-win="close" title="סגור" aria-label="סגור"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg></button>
       <button class="wbtn wmax" data-win="max" title="הגדל / שחזר" aria-label="הגדל או שחזר"><svg class="i-max" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg><svg class="i-rest" viewBox="0 0 10 10"><path d="M3 3V1h6v6H7M1 3h6v6H1z"/></svg></button>
@@ -1323,7 +1326,7 @@
   }
   const roomApi = async id => unwrap(await api('/v3/chats/' + id, { fresh: true }));
   // שיחה שפתוחה כרגע על המסך לא נחשבת "לא נקראה" (היא נקראת ממש עכשיו)
-  const openRoom = () => { const m = location.hash.match(/^#\/chat\/(\d+)/); return m && !document.hidden ? m[1] : null; };
+  const openRoom = () => { const m = location.hash.match(/^#\/chat\/(\d+)/); return m && !document.hidden && userActive() ? m[1] : null; };
   const countUnreadRooms = rooms => { const o = openRoom(); return (rooms || []).filter(r => r.unread && String(r.roomId) !== o).length; };
   async function refreshChatUnread() {
     if (!S.me) return;
@@ -1495,7 +1498,7 @@
   }
   // מדווח לפורום שראינו את השיחה (כמו שהפורום עצמו עושה כשהשיחה פתוחה ונראית)
   async function markSeen(id) {
-    const c = S._chat; if (!c || String(c.id) !== String(id) || document.hidden) return;
+    const c = S._chat; if (!c || String(c.id) !== String(id) || document.hidden || !userActive()) return;
     const last = c.msgs[c.msgs.length - 1]; if (!last || !last.messageId || (c.seenMid || 0) >= last.messageId) return;
     c.seenMid = last.messageId;
     try { await write('DELETE', `/chats/${id}/state`); } catch (e) { /* לא קריטי */ } // סימון השיחה כנקראה בשרת (ב-API של הפורום DELETE על state = נקראה, PUT = לא נקראה). אחרת היא נשארת "לא נקראה" בפורום עצמו
@@ -1622,6 +1625,12 @@
       mergeMsgs(srv);
       const fresh = c.msgs.filter(m => !had.has(m.messageId) && !isMine(m));
       if (fresh.length && !c.divTs) c.divTs = fresh[0].timestamp;
+      // שיחה פתוחה בחלון שלא בחזית: מתריעים מכאן, כי טעינת השיחה מסמנת אותה כנקראה לפני שבדיקת ההתראות רואה אותה
+      if (fresh.length && NOTIFIER && NOTIFY.c && nOn('chat') && !userActive()) {
+        const l = fresh[fresh.length - 1], u = l.fromUser || l.user || {}, who = dec(u.displayname || u.username || '');
+        NOTIFY.c.set(String(id), String(l.timestamp)); // שלא תישלח שוב מבדיקת ההתראות
+        notifyQueue(NLABEL.chat + (who && NCFG.preview ? ' מאת ' + who : ''), NCFG.preview ? strip(l.content || '') : '', '/chats/' + id);
+      }
       if (!c.editing) {
         if (c.msgs.length > n) { c.total = Math.max(c.total, c.msgs.length); renderMsgs(false); }
         else if (c.msgs.length < n) { c.total = Math.max(0, c.total - (n - c.msgs.length)); renderMsgs(true); }
@@ -1934,6 +1943,7 @@
       window.chrome.webview.addEventListener('message', e => {
         const d = String(e.data || '');
         if (d === 'max' || d === 'normal') document.documentElement.classList.toggle('maxed', d === 'max');
+        else if (d === 'fg:1' || d === 'fg:0') { hostFg = d === 'fg:1'; if (hostFg) { refreshBadges(); if (S._chat) markSeen(S._chat.id); } }
         else if (d.startsWith('cfg:')) { const a = d.slice(4).split(','); HCFG.notify = a[0] === '1'; HCFG.autostart = a[1] === '1'; HCFG.tray = a[2] === '1'; syncHostSettings(); }
         else if (d.startsWith('upd:ask:')) { const p = d.slice(8).split('|'); updateDialog(p[0], p[1] || ''); }
         else if (d.startsWith('upd:')) updateStatus(d);
@@ -2362,7 +2372,7 @@
   // הרצה ברקע (חלון מוסתר במגש) חסכונית: בדיקה אחת בדקה, בלי רענון מוני "לא נקראו" (שמיועדים רק לתצוגה)
   let badgeAt = 0;
   function refreshBadges(force) {
-    const bg = NOTIFIER && (document.hidden || !document.hasFocus()); // חלון מוסתר או לא בפוקוס: בדיקה אחת בדקה
+    const bg = NOTIFIER && (document.hidden || !inFront()); // חלון מוסתר או לא בפוקוס: בדיקה אחת בדקה
     if (!S.me || (document.hidden && !(HOST || (SCRIPT && HCFG.notify))) || (!force && Date.now() - badgeAt < 4000) || (bg && Date.now() - badgeAt < 55000)) return;
     badgeAt = Date.now();
     if (!bg) refreshUnreadTopics();
@@ -2371,7 +2381,7 @@
   // כל לחיצה או הקשה מרעננת מיד את הרשת (לכל היותר פעם בשנייה, כדי לא להציף). בדיקה אוטומטית כל 15 שניות רק כשאין שום תנועה
   // (דקה כשהחלון מוסתר או לא בפוקוס), והמונה מתאפס בכל תנועה.
   let idleT = 0, lastAct = 0;
-  const idleDelay = () => (NOTIFIER && (document.hidden || !document.hasFocus())) ? 60000 : 15000;
+  const idleDelay = () => (NOTIFIER && (document.hidden || !inFront())) ? 60000 : 15000;
   function scheduleIdle() { clearTimeout(idleT); idleT = setTimeout(() => { refreshBadges(true); scheduleIdle(); }, idleDelay()); }
   function onActivity() { scheduleIdle(); const now = Date.now(); if (now - lastAct < 1000) return; lastAct = now; refreshBadges(true); }
   ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, onActivity, { capture: true, passive: true }));

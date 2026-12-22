@@ -373,6 +373,14 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             if (selftest == null) { bool min = WindowState == FormWindowState.Minimized; if (min != wantLow && Visible) SetMemoryLow(min); } // מזעור = זיכרון נמוך
         }
 
+        // מדווח לממשק אם החלון בחזית. כשלא (ממוזער, מוסתר או מאחורי תוכנה אחרת) הממשק שולח התראות Windows
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        void SendForeground() { PostToPage(Visible && WindowState != FormWindowState.Minimized && GetForegroundWindow() == Handle ? "fg:1" : "fg:0"); }
+        // הבדיקה נדחית לסוף תור ההודעות: בזמן האירוע עצמו Windows עדיין לא תמיד העביר את החזית
+        void QueueForeground() { try { if (IsHandleCreated) BeginInvoke(new MethodInvoker(SendForeground)); } catch (Exception) { } }
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); QueueForeground(); }
+        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); QueueForeground(); }
+
         void SendWindowState()
         {
             try { if (web != null && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "max" : "normal"); } catch (Exception) { }
@@ -390,7 +398,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 string msg = e.TryGetWebMessageAsString();
                 if (forum && !ours && msg != "home" && msg != "min" && msg != "max" && msg != "close" && msg != "drag") return;
                 if (msg == "home") { inSettings = false; inAuth = false; web.CoreWebView2.Navigate(Entry); return; }
-                if (msg == "ready") { SendWindowState(); SendConfig(); }
+                if (msg == "ready") { SendWindowState(); SendConfig(); SendForeground(); }
                 else if (msg != null && msg.StartsWith("notify:"))
                 {
                     string[] p = msg.Substring(7).Split('\u001f');
@@ -584,14 +592,17 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             return wc;
         }
 
-        // periodic: בדיקה חוזרת בזמן שהתוכנה רצה (אחת לכמה שעות ובכל חזרה מהמגש): מעדכנת רק את הממשק, בשקט, ולא קופצת עם חלון עדכון מלא
+        // periodic: בדיקה חוזרת בזמן שהתוכנה רצה (זמן קצר אחרי ההפעלה, אחת לכמה שעות ובכל חזרה מהמגש). הממשק מתעדכן בשקט;
+        // עדכון מלא מוצע לכל היותר פעם ביום לכל גרסה, וכשהחלון מוסתר נשלחת התראה במקום לקפוץ עם חלון
         DateTime lastUpdateCheck = DateTime.MinValue;
         System.Windows.Forms.Timer updateTimer;
+        string askedVersion, notifiedVersion;
+        DateTime askedAt, notifiedAt;
         void StartUpdateTimer()
         {
             if (selftest != null || updateTimer != null) return;
-            updateTimer = new System.Windows.Forms.Timer(); updateTimer.Interval = 3 * 60 * 60 * 1000;
-            updateTimer.Tick += delegate { var ignored = CheckForUpdateAsync(true); };
+            updateTimer = new System.Windows.Forms.Timer(); updateTimer.Interval = 5 * 60 * 1000; // בדיקה ראשונה אחרי 5 דקות (בהפעלה עם Windows אין בדיקה מיידית)
+            updateTimer.Tick += delegate { updateTimer.Interval = 3 * 60 * 60 * 1000; var ignored = CheckForUpdateAsync(true); };
             updateTimer.Start();
         }
         async Task CheckForUpdateAsync(bool periodic = false)
@@ -620,9 +631,25 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                 {
                     if (await TryUiUpdateAsync(uiAsset.Groups[1].Value, latest, current)) return;
                 }
-                if (periodic || !asset.Success || latest <= current) return; // עדכון מלא (עם סגירה והתקנה) מוצע רק בהפעלה, לא באמצע העבודה
+                if (!asset.Success || latest <= current) return;
                 string url = asset.Groups[1].Value;
                 if (!url.StartsWith(ReleasePrefix, StringComparison.OrdinalIgnoreCase)) return; // מורידים רק מהמאגר שלנו
+                string newVer = latest.ToString();
+                if (periodic)
+                {
+                    if (newVer == askedVersion && (DateTime.UtcNow - askedAt).TotalHours < 24) return; // כבר הוצע היום
+                    if (!Visible || WindowState == FormWindowState.Minimized)
+                    {
+                        updatePending = true; // העדכון יוצע כשהמשתמש יפתח את התוכנה (גם בלחיצה על ההתראה)
+                        if (newVer != notifiedVersion || (DateTime.UtcNow - notifiedAt).TotalHours >= 24)
+                        {
+                            notifiedVersion = newVer; notifiedAt = DateTime.UtcNow;
+                            ShowToast("יצאה גרסה חדשה", "גרסה " + newVer + " של פורום אוצריא מוכנה להתקנה. לחץ כאן לעדכון.", "", false);
+                        }
+                        return;
+                    }
+                }
+                askedVersion = newVer; askedAt = DateTime.UtcNow;
                 if (!await AskUpdateAsync(latest, current)) return;
                 await DownloadAndInstallAsync(url);
             }
