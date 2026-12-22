@@ -1687,7 +1687,7 @@
     const u = m.fromUser || m.user || {};
     const addR = S.me && m.messageId ? `<span class="macts ract"><button type="button" data-act="reactadd" data-mid="${m.messageId}" title="הוסף תגובה באימוג'י" aria-label="הוסף תגובה באימוג'י">${ico('smile')}</button></span>` : '';
     const acts = addR + (S.me && m.messageId ? `<span class="macts"><button type="button" data-act="creply" data-mid="${m.messageId}" title="תגובה להודעה" aria-label="תגובה להודעה">${ico('undo')}</button></span>` : '') + (mine && m.messageId ? `<span class="macts"><button type="button" data-act="msgedit" data-mid="${m.messageId}" title="עריכה" aria-label="ערוך הודעה">${ico('pencil')}</button><button type="button" data-act="msgdel" data-mid="${m.messageId}" title="מחיקה" aria-label="מחק הודעה">${ico('trash')}</button></span>` : '');
-    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : avatar(u, 34)}<div class="bub">${parentHtml(m)}<div class="prose" dir="auto">${(m.content || '').replace(/(src|href)="https?:\/\/otzaria\.org\//g, '$1="/')}</div><small>${m.edited ? '<i class="medited">נערכה</i>' : ''}${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}${acts}</small>${reactsHtml(m)}</div></div>`;
+    return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${m.messageId || ''}">${mine ? '' : u.userslug ? avatar(u, 34).replace(' ', ` data-uc="${esc(u.userslug)}" `) : avatar(u, 34)}<div class="bub">${parentHtml(m)}<div class="prose" dir="auto">${(m.content || '').replace(/(src|href)="https?:\/\/otzaria\.org\//g, '$1="/')}</div><small>${m.edited ? '<i class="medited">נערכה</i>' : ''}${m.timestamp ? ago(m.timestamp) : ''}${mine && m.timestamp ? `<span class="rcpt sent" data-ts="${m.timestamp}">${ico('tick')}</span>` : ''}${acts}</small>${reactsHtml(m)}</div></div>`;
   };
   /* ---- עריכה ומחיקה של הודעות שלי ---- */
   const msgById = mid => S._chat && S._chat.msgs.find(m => String(m.messageId) === String(mid));
@@ -2529,6 +2529,76 @@
     addEventListener('scroll', e => { if (e.target === document) tprevClose(); }, { passive: true, capture: true });
     addEventListener('hashchange', tprevClose);
     document.addEventListener('click', e => { if (!tprev.box || !tprev.box.contains(e.target) || e.target.closest('a[href]')) tprevClose(); });
+  }
+
+  /* ---------------- כרטיס משתמש בריחוף, כמו בפורום ---------------- */
+  const ucard = { el: null, box: null, show: 0, hide: 0 };
+  function ucardClose() { clearTimeout(ucard.show); clearTimeout(ucard.hide); if (ucard.box) ucard.box.remove(); ucard.box = ucard.el = null; }
+  // קישור לעמוד של משתמש (לא ללשונית מסוימת), או תמונה שנושאת את שם המשתמש
+  function ucardSlug(el) {
+    if (el.closest('.tabs, .pop, .prof, .ucpop')) return '';
+    if (el.dataset.uc) return el.dataset.uc;
+    const m = (el.getAttribute('href') || '').match(/^(?:#|(?:https?:\/\/otzaria\.org)?\/forum)\/user\/([^/?#]+)\/?$/);
+    if (!m) return '';
+    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  }
+  function ucardHtml(d) {
+    const href = userHref(d), other = !S.me || S.me.uid !== d.uid;
+    const tab = (t, label) => `<a href="${href}?tab=${t}">${label}</a>`;
+    const about = strip(d.aboutmeParsed || d.aboutme || '');
+    return `<div class="uc-cover"${d['cover:url'] ? ` style="background-image:url('${esc(d['cover:url'])}')"` : ''}></div>
+      <a class="uc-av" href="${href}">${avatar(d, 64)}${statusDot(d)}</a>
+      <a class="uc-name" href="${href}">${T(d.displayname || d.username)}</a>
+      <div class="prof-g">${groups(d)}</div>
+      ${about ? `<p class="uc-about" dir="auto">${esc(about)}</p>` : ''}
+      <div class="uc-stats"><div><b>${fmt(d.reputation)}</b><span>מוניטין</span></div><div><b>${fmt(d.postcount)}</b><span>הודעות</span></div><div><b>${fmt(d.followerCount)}</b><span>עוקבים</span></div></div>
+      <div class="uc-meta">${d.joindate ? `<span>הצטרף ${hdate(d.joindate)}</span>` : ''}${d.lastonline ? `<span>נראה לאחרונה ${ago(d.lastonline)}</span>` : ''}</div>
+      ${S.me && other ? `<div class="uc-act"><button type="button" class="btn btn-primary" data-act="chat" data-uid="${d.uid}">${ico('chat')}שלח הודעה</button>${followBtn('user', d.uid, d.isFollowing)}</div>` : ''}
+      <div class="uc-links">${tab('topics', 'נושאים')}${tab('posts', 'הודעות')}${tab('groups', 'קבוצות')}${tab('followers', 'עוקבים')}${tab('following', 'במעקב')}</div>`;
+  }
+  async function ucardOpen(el, slug) {
+    const box = document.createElement('div'); box.className = 'ucpop'; box.innerHTML = '<div class="muted uc-wait">טוען…</div>';
+    document.body.appendChild(box); ucard.box = box;
+    const place = () => {
+      const r = el.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
+      const under = innerHeight - r.bottom - 14, over = r.top - 14, below = under >= 360 || under >= over;
+      box.style.maxHeight = Math.max(0, below ? under : over) + 'px';
+      box.style.top = below ? r.bottom + 6 + 'px' : 'auto';
+      box.style.bottom = below ? 'auto' : innerHeight - r.top + 6 + 'px';
+      box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    };
+    place();
+    try {
+      const d = await api('/user/' + enc(slug));
+      if (ucard.box !== box) return;
+      box.innerHTML = fixHtml(ucardHtml(d));
+    } catch (e) { if (ucard.box === box) box.innerHTML = '<div class="muted uc-wait">לא ניתן לטעון את פרטי המשתמש.</div>'; }
+    place();
+  }
+  if (matchMedia('(hover: hover)').matches) {
+    document.addEventListener('mouseover', e => {
+      if (!e.target.closest || S.blocked) return;
+      if (ucard.box && ucard.box.contains(e.target)) { clearTimeout(ucard.hide); return; }
+      const el = e.target.closest('a[href], [data-uc]'), slug = el && ucardSlug(el);
+      if (!slug) return;
+      clearTimeout(ucard.hide);
+      if (el === ucard.el) return;
+      ucardClose(); ucard.el = el;
+      // בלי בועית הדפדפן מעל הכרטיס
+      if (el.title) { el.setAttribute('aria-label', el.title); el.removeAttribute('title'); }
+      ucard.show = setTimeout(() => { if (el.isConnected) { tprevClose(); ucardOpen(el, slug); } }, 450);
+    });
+    document.addEventListener('mouseout', e => {
+      const from = ucard.box && ucard.box.contains(e.target) ? ucard.box : ucard.el && ucard.el.contains(e.target) ? ucard.el : null;
+      if (!from || from.contains(e.relatedTarget)) return;
+      clearTimeout(ucard.show); clearTimeout(ucard.hide);
+      ucard.hide = setTimeout(ucardClose, 300); // זמן לעבור עם העכבר לתוך הכרטיס
+    });
+    addEventListener('scroll', e => { if (e.target === document) ucardClose(); }, { passive: true, capture: true });
+    addEventListener('hashchange', ucardClose);
+    addEventListener('keydown', e => { if (e.key === 'Escape') ucardClose(); });
+    // לחיצה על מעקב משאירה את הכרטיס פתוח; כל לחיצה אחרת סוגרת אותו
+    document.addEventListener('click', e => { if (!ucard.box || !ucard.box.contains(e.target) || e.target.closest('a[href], [data-act="chat"]')) ucardClose(); }, true);
   }
 
   /* ---------------- עמודי האתר הנוספים: כל מה שבאתר, בעיצוב החדש ---------------- */
