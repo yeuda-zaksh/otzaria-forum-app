@@ -141,8 +141,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             tray.BalloonTipClicked += delegate
             {
                 string p = pendingPath; pendingPath = "";
-                ShowFromTray();
-                if (!string.IsNullOrEmpty(p)) PostToPage("go:" + p);
+                OpenNotification(p);
             };
             SyncMenu();
             tray.Visible = true;
@@ -172,19 +171,33 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
 
         static string Clip(string s, int n)
         {
-            s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            s = (s ?? "").Replace("\r", "").Trim(); // ירידות השורה נשמרות: בהתראה מוצגות כשורות נפרדות
             return s.Length > n ? s.Substring(0, n - 1) + "…" : s;
         }
 
-        // התראת Windows (בועית מגש, שמוצגת כהתראה במרכז ההתראות). force: בדיקה מהגדרות, גם כשההתראות כבויות
+        // התראת Windows. אם אי אפשר להציג התראה רגילה, חוזרים לבועית המגש. force: בדיקה מהגדרות, גם כשההתראות כבויות
         void ShowToast(string title, string body, string path, bool force)
         {
             if (tray == null || (!optNotify && !force)) return;
             title = Clip(title, 60); body = Clip(body, 240);
             if (title.Length == 0) title = "פורום אוצריא";
             if (body.Length == 0) body = title;
-            pendingPath = path ?? "";
+            string target = path ?? "";
+            if (Toasts.Show(title, body, userDir, delegate { OpenNotification(target); })) return;
+            pendingPath = target;
             try { tray.ShowBalloonTip(8000, title, body, ToolTipIcon.None); } catch (Exception) { }
+        }
+
+        // לחיצה על התראה: פותחים את החלון ומנווטים לנתיב שלה. עלול להיקרא מתהליכון של Windows
+        void OpenNotification(string path)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new MethodInvoker(delegate { OpenNotification(path); })); return; }
+                ShowFromTray();
+                if (!string.IsNullOrEmpty(path)) PostToPage("go:" + path);
+            }
+            catch (Exception) { }
         }
 
         void ShowFromTray()
@@ -220,7 +233,7 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
             if (!trayTipShown && tray != null)
             {
                 trayTipShown = true; SaveSettings();
-                try { tray.ShowBalloonTip(6000, "פורום אוצריא ממשיך לפעול ברקע", "ההתראות ימשיכו להגיע. לפתיחה לחץ על הסמל במגש, ולסגירה מלאה בחר \"יציאה\" בתפריט שלו.", ToolTipIcon.None); } catch (Exception) { }
+                ShowToast("פורום אוצריא ממשיך לפעול ברקע", "ההתראות ימשיכו להגיע. לפתיחה לחץ על הסמל במגש, ולסגירה מלאה בחר \"יציאה\" בתפריט שלו.", "", true);
             }
         }
 
@@ -537,9 +550,24 @@ document.documentElement.style.paddingTop='44px';document.body.appendChild(b);})
                     RunSelfTest();
                 };
             }
+            await BlockServiceWorkerAsync(core);
             core.Navigate(Entry);
             // בהפעלה שקטה ברקע לא קופצים חלונות: בדיקת העדכון נדחית עד שהמשתמש פותח את החלון
             if (selftest == null) { if (startedHidden) updatePending = true; else { var ignored = CheckForUpdateAsync(); } StartUpdateTimer(); }
+        }
+
+        // הפורום רושם Service Worker על /forum/ (למשל כשנפתח דף ההגדרות המלא). הוא מושך את הדפים ישר מהשרת ועוקף את
+        // OnResource, ואז במקום הממשק של התוכנה מוצג האתר. לכן חוסמים רישום חדש, ומוחקים רישום קיים (העוגיות וההתחברות נשארות)
+        static async Task BlockServiceWorkerAsync(CoreWebView2 core)
+        {
+            try
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("if(navigator.serviceWorker)navigator.serviceWorker.register=function(){return new Promise(function(){})};");
+                await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+                await core.CallDevToolsProtocolMethodAsync("Network.setBypassServiceWorker", "{\"bypass\":true}");
+                await core.CallDevToolsProtocolMethodAsync("Storage.clearDataForOrigin", "{\"origin\":\"https://otzaria.org\",\"storageTypes\":\"service_workers,cache_storage\"}");
+            }
+            catch (Exception) { }
         }
 
         /* ---------------- עדכון התוכנה ---------------- */

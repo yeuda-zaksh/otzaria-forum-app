@@ -174,6 +174,7 @@ namespace OtzariaSetup
             try { File.Delete(DesktopLink); } catch (Exception) { }
             SetAutostart(false);
             try { Registry.CurrentUser.DeleteSubKeyTree(RegPath, false); } catch (Exception) { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\AppUserModelId\OtzariaForum.App", false); } catch (Exception) { } // רישום ההתראות (toast.cs)
             try { if (Directory.Exists(UserDataDir)) Directory.Delete(UserDataDir, true); } catch (Exception) { }
             // מוחקים את כל תיקיית ההתקנה חוץ מהקובץ שרץ כעת (uninstall.exe): אי אפשר למחוק קובץ שרץ, ובכוונה לא מפעילים תהליך חיצוני
             // (cmd/ping) כדי למחוק אותו. הוא נשאר בתיקייה קטנה, ונדרס בהתקנה הבאה.

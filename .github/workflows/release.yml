@@ -101,7 +101,7 @@ jobs:
             gh release download --repo $env:GITHUB_REPOSITORY --pattern 'OtzariaForum-Setup.exe' --dir release
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'release\OtzariaForum-Setup.exe')) { throw 'לא נמצא מתקין קודם לצרף לגרסת הממשק. פרסם קודם גרסה מלאה.' }
           }
-          $files = @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip')
+          $files = @('release\OtzariaForum-Setup.exe', 'release\OtzariaForum-UI.zip', 'release\OtzariaForum.user.js')
           $ra = @("v$($env:VERSION)") + $files + @('--target', $sha, '--title', "גרסה $($env:VERSION)")
           if ($env:NOTES) { $ra += @('--notes', $env:NOTES) } else { $ra += '--generate-notes' }
           if ($env:PRERELEASE -eq 'true') { $ra += '--prerelease' }

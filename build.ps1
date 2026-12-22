@@ -1,4 +1,4 @@
-# בניית פורום אוצריא: האפליקציה + קובץ ההתקנה (Setup.exe)
+﻿# בניית פורום אוצריא: האפליקציה + קובץ ההתקנה (Setup.exe)
 # דרישות: .NET Framework 4.x (מובנה ב-Windows), חבילת WebView2 מ-NuGet בתיקייה host\pkg\wv2
 # עדכון ממשק בלבד (בלי exe חדש): .\build.ps1 -UiOnly -Version 1.2.1  (נבנה רק release\OtzariaForum-UI.zip; ה-exe המותקן לא מוחלף)
 # שימוש: .\build.ps1 -Version 1.2.0   (המספר נקבע תמיד על ידי בעל הפרויקט; בלי -Version נבנית הגרסה שכבר רשומה ב-host\version.cs)
@@ -22,6 +22,7 @@ if (-not $MinHost) { $MinHost = $hostVer }
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wv  = "host\pkg\wv2"
 $ico = "build\icon.ico"
+$winmd = "$env:WINDIR\System32\WinMetadata"  # ממשקי Windows להתראות (toast.cs)
 
 # 0. חבילת עדכון ממשק: קבצים שטוחים + ui.json (הגרסה והמעטפת המינימלית הנדרשת). האפליקציות המותקנות מורידות אותה בשקט
 New-Item -ItemType Directory -Force release | Out-Null
@@ -36,13 +37,14 @@ try {
 } finally { $uz.Dispose() }
 Write-Host "חבילת ממשק: גרסה $uiVer (דורשת מעטפת $MinHost ומעלה)"
 Get-Item $uiZipPath | Select-Object Name, Length
+& (Join-Path $root 'build-userscript.ps1') -Version $uiVer
 if ($UiOnly) { return }
 
 # 1. תיקיית dist: האפליקציה והממשק
 Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force dist\app | Out-Null
 & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ /out:dist\OtzariaForum.exe /win32icon:$ico /win32manifest:host\app.manifest `
-  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll host\host.cs host\version.cs
+  /r:"$wv\lib\net462\Microsoft.Web.WebView2.Core.dll" /r:"$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Runtime.dll /r:System.Runtime.InteropServices.WindowsRuntime.dll /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Data.winmd" /r:"$winmd\Windows.UI.winmd" host\host.cs host\toast.cs host\version.cs
 if ($LASTEXITCODE -ne 0) { throw 'קימפול האפליקציה נכשל' }
 Copy-Item "$wv\lib\net462\Microsoft.Web.WebView2.Core.dll", "$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$wv\runtimes\win-x64\native\WebView2Loader.dll" dist\
 Copy-Item app\index.html, app\app.css, app\app.js dist\app\
