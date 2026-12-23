@@ -490,9 +490,9 @@
     // המונה השתנה והמשתמש צופה ברשימת נושאים: מרעננים אותה שקט, כדי שההודעה החדשה תופיע בלי רענון ידני
     if (was != null && S.unreadTopics !== was && /^#\/(?:(?:recent|unread|popular|unsolved)(?:\?.*)?|category\/.*|)$/.test(location.hash || '#/') && !$('#layer .dialog') && !$('#pop')) route(true);
   }
-  // תג על כפתור שורת המשימות: התראות + שיחות פרטיות שלא נקראו (נשלח למארח רק כשהמספר משתנה)
+  // תג על כפתור שורת המשימות: התראות שלא נקראו, בלי צ'אטים (נשלח למארח רק כשהמספר משתנה)
   let lastBadge = -1;
-  function sendBadge() { if (!NOTIFIER) return; const n = S.me ? (S.unread || 0) + (S.chatUnread || 0) : 0; if (n !== lastBadge) { lastBadge = n; hostMsg('badge:' + n); } }
+  function sendBadge() { if (!NOTIFIER) return; const n = S.me ? (S.unread || 0) : 0; if (n !== lastBadge) { lastBadge = n; hostMsg('badge:' + n); } }
   function updateBell() { sendBadge(); const d = $('#bellDot'); if (d) { d.hidden = !S.unread; d.textContent = S.unread > 9 ? '9+' : S.unread; } }
   function setActiveNav() {
     const h = location.hash.split('?')[0] || '#/';
@@ -956,7 +956,8 @@
   let notifList = [];
   function applyRead(list) {
     notifList = list.map(x => !x.read && readHere.get(String(x.nid)) >= (x.datetime || 0) ? Object.assign({}, x, { read: true }) : x);
-    S.unread = notifList.filter(x => !x.read).length; updateBell(); sndCount('bell', S.unread);
+    // צ'אטים נספרים רק בסמל הצ'אטים: הפורום יוצר על כל הודעה פרטית גם התראה, והיא הייתה נספרת פעמיים
+    S.unread = notifList.filter(x => !x.read && nKind(x.type) !== 'chat').length; updateBell(); sndCount('bell', S.unread);
     return notifList;
   }
   function markNotifsRead(match) {
