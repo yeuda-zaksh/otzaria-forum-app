@@ -18,7 +18,7 @@ namespace OtzariaForum
 {
     public static class AppInfo
     {
-        public const string Version = "0.5.0";
+        public const string Version = "0.5.1";
         public const string Repo = "yeuda-zaksh/otzaria-forum-app";
     }
 
