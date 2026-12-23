@@ -624,6 +624,22 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 @media (max-width: 820px) { .composer { scroll-margin-top: calc(var(--tb, 0px) + 128px); } }
 .composer .edsplit .edprev { max-height: max(260px, calc(100vh - var(--tb, 0px) - 270px)); }
 .composer.zen { top: var(--tb, 0px); }
+/* חלון תגובה צף בתחתית המסך, כמו בפורום: הנושא נשאר במקומו ואפשר לגלול בו בזמן הכתיבה */
+#replyForm:not(.zen) { position: fixed; z-index: 85; left: 0; right: 0; bottom: 0; margin: 0 auto; width: min(1040px, calc(100% - 24px)); height: min(var(--comp-h, 460px), calc(100vh - var(--tb, 0px) - 70px)); padding: 14px 18px 16px; gap: 8px; border: 1px solid var(--outline); border-bottom: 0; border-radius: var(--rxl) var(--rxl) 0 0; box-shadow: 0 -6px 28px rgba(0,0,0,.28); }
+#replyForm:not(.zen) .edsplit { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+#replyForm:not(.zen) .edsplit textarea, #replyForm:not(.zen) .edsplit .edprev { height: 100%; min-height: 0; max-height: none; resize: none; }
+.comp-grip { position: absolute; top: 0; left: 0; right: 0; height: 12px; cursor: ns-resize; touch-action: none; }
+.comp-grip::after { content: ""; position: absolute; top: 4px; left: calc(50% - 22px); width: 44px; height: 4px; border-radius: 4px; background: var(--outline); }
+.composer.zen .comp-grip { display: none; }
+/* מקום לגלול עד ההודעה האחרונה כשהחלון פתוח */
+body:has(#replyForm:not([hidden])) .main { padding-bottom: min(var(--comp-h, 460px), calc(100vh - var(--tb, 0px) - 70px)); }
+body:has(#replyForm:not([hidden])) .tdown { bottom: calc(min(var(--comp-h, 460px), 100vh - var(--tb, 0px) - 70px) + 12px); }
+@media (max-width: 760px) {
+  #replyForm:not(.zen) { width: 100%; overflow-y: auto; }
+  #replyForm:not(.zen) .edsplit { flex: none; grid-template-rows: none; }
+  #replyForm:not(.zen) .edsplit textarea, #replyForm:not(.zen) .edsplit .edprev { height: 150px; }
+}
+
 .comp-x { margin-inline-start: auto; }
 .quick { display: flex; align-items: flex-end; gap: 10px; padding: 12px 14px; margin-top: 16px; }
 .quick textarea { flex: 1; resize: none; min-height: 44px; max-height: 200px; padding: 11px 14px; border-radius: 22px; }
@@ -1153,6 +1169,8 @@ html[data-ui="otz"] .chatapp { height: calc(100vh - var(--tb) - var(--th)); heig
   .otz-foot { margin: 0; align-items: center; }
   .otz-rail .ubtns, .otz-rail .ubtns.guest { flex-direction: row; gap: 0; }
   [data-ui="otz"] .main { padding-bottom: 62px; }
+  html[data-ui="otz"] #replyForm:not(.zen) { bottom: 62px; height: min(var(--comp-h, 460px), calc(100vh - var(--tb) - 132px)); }
+  html[data-ui="otz"] body:has(#replyForm:not([hidden])) .main { padding-bottom: calc(min(var(--comp-h, 460px), 100vh - var(--tb) - 132px) + 62px); }
   [data-ui="otz"] #toasts { bottom: 76px; }
   html[data-ui="otz"] .chatapp { height: calc(100dvh - var(--tb) - var(--th) - 62px); }
   [data-ui="otz"] .wrap:has(> .scard) { display: block; }

@@ -1406,6 +1406,7 @@
   const pollsOf = f => (f._polls && f._polls.length) ? { polls: f._polls } : {};
   function composer(d) {
     return `<form class="card composer" id="replyForm" data-tid="${d.tid}" hidden>
+      <div class="comp-grip" title="גרירה לשינוי גובה החלון" aria-hidden="true"></div>
       <div class="comp-h"><b class="comp-t">תגובה ל"${T(d.title)}"<span id="replyTo" class="muted"></span></b><span class="comp-acts"><button class="btn btn-text" type="button" data-act="closecomp">${ico('down')}הסתרה</button><button class="btn btn-text" type="button" data-act="cancelcomp">${ico('trash')}ביטול</button><button class="btn btn-primary" type="submit">${ico('check')}שליחה</button></span></div>
       ${toolbar()}
       <div class="edsplit">
@@ -1424,9 +1425,31 @@
     const f = $('#replyForm'); if (!f) return null;
     f.hidden = false; const ta = $('#replyText'); if (text) { ta.value = text; saveDraft(f); } refreshPreview(f);
     const b = $('[data-act=opencomp]'); if (b) b.hidden = true;
-    f.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => ta.focus(), 250);
+    // חלון צף כמו בפורום: נפתח בתחתית המסך בלי להזיז את מקום הקריאה
+    S._compOpen = f.dataset.tid; ta.focus({ preventScroll: true });
     return f;
   }
+  function hideComposer(f) {
+    f.hidden = true; f.classList.remove('zen'); delete S._compOpen;
+    const b = $('[data-act=opencomp]'); if (b) b.hidden = false;
+  }
+  const compHeight = h => {
+    h = Math.max(280, Math.min(h, innerHeight - 110));
+    document.documentElement.style.setProperty('--comp-h', h + 'px');
+    return h;
+  };
+  try { const h = +localStorage.getItem('otz-comp-h'); if (h) compHeight(h); } catch (e) { /* */ }
+  document.addEventListener('pointerdown', e => {
+    const g = e.target.closest && e.target.closest('.comp-grip'); if (!g) return;
+    e.preventDefault(); g.setPointerCapture(e.pointerId);
+    const from = e.clientY, start = g.parentElement.offsetHeight; let h = 0;
+    const move = ev => { h = compHeight(start + from - ev.clientY); };
+    const up = () => {
+      g.removeEventListener('pointermove', move); g.removeEventListener('lostpointercapture', up);
+      if (h) try { localStorage.setItem('otz-comp-h', h); } catch (x) { /* */ }
+    };
+    g.addEventListener('pointermove', move); g.addEventListener('lostpointercapture', up);
+  });
   async function vTags() {
     const d = await api('/tags');
     const tags = d.tags || [];
@@ -1756,7 +1779,9 @@
       ta.value = d.content;
       if (sel === '#replyText') {
         if (d.toPid) { f.dataset.toPid = d.toPid; f.dataset.toUser = d.toUser || ''; const rt = $('#replyTo'); if (rt) rt.textContent = '· בתגובה ל-' + (d.toUser || ''); }
-        f.hidden = false; refreshPreview(f); const b = $('[data-act=opencomp]'); if (b) b.hidden = true;
+        refreshPreview(f); const b = $('[data-act=opencomp]');
+        if (S._compOpen === f.dataset.tid) { f.hidden = false; if (b) b.hidden = true; }
+        else if (b) b.innerHTML = ico('reply') + 'המשך טיוטה';
       } else if (sel === '#chatText') { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; }
     });
   }
@@ -1773,7 +1798,7 @@
     toast('התגובה פורסמה', 'ok');
     writeDraft(draftKey(f), null);
     ta.value = '';
-    if (f.id === 'replyForm') { delete f.dataset.toPid; delete f.dataset.toUser; const rt = $('#replyTo'); if (rt) rt.textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const ob = $('[data-act=opencomp]'); if (ob) ob.hidden = false; }
+    if (f.id === 'replyForm') { delete f.dataset.toPid; delete f.dataset.toUser; const rt = $('#replyTo'); if (rt) rt.textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); hideComposer(f); const ob = $('[data-act=opencomp]'); if (ob) ob.innerHTML = ico('reply') + 'תגובה'; }
     else ta.style.height = 'auto';
     btn.disabled = false;
     const tp = S._tp, d = S._topic;
@@ -3663,8 +3688,8 @@
       else if (act === 'postrestore') { closePop(); deletePost(el.dataset.pid, el.dataset.idx, true); }
       else if (act === 'postflag') { closePop(); flagPost(el.dataset.pid); }
       else if (act === 'closemodal') dismissModal();
-      else if (act === 'closecomp') { const f = $('#replyForm'); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
-      else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; saveDraft(f); delete f.dataset.toPid; delete f.dataset.toUser; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); f.hidden = true; f.classList.remove('zen'); const b = $('[data-act=opencomp]'); if (b) b.hidden = false; }
+      else if (act === 'closecomp') hideComposer($('#replyForm'));
+      else if (act === 'cancelcomp') { const f = $('#replyForm'), ta = $('#replyText'); if (ta.value.trim() && !confirm('למחוק את הטיוטה?')) return; ta.value = ''; saveDraft(f); delete f.dataset.toPid; delete f.dataset.toUser; $('#replyTo').textContent = ''; f._polls = []; updatePollBtn(f); refreshPreview(f); hideComposer(f); const b = $('[data-act=opencomp]'); if (b) b.innerHTML = ico('reply') + 'תגובה'; }
       else if (act === 'vote') doVote(el);
       else if (act === 'voters') { e.stopPropagation(); showVoters(el); }
       else if (act === 'msgedit') msgEdit(el.dataset.mid);
@@ -3742,7 +3767,7 @@
       const qb = $('[data-act=quote]', post), pid = post.dataset.pid, user = qb ? qb.dataset.user : '', slug = qb ? (qb.dataset.slug || user) : '';
       const f = $('#replyForm'); f.dataset.toPid = pid; f.dataset.toUser = user; $('#replyTo').textContent = '· בתגובה ל-' + user;
       openComposer((ta.value ? ta.value + '\n\n' : '') + (slug ? '@' + slug + ' [כתב](' + BASE + '/post/' + pid + '):\n' : '') + quoted);
-      const t = $('#replyText'); setTimeout(() => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 300);
+      const t = $('#replyText'); t.setSelectionRange(t.value.length, t.value.length); t.scrollTop = t.scrollHeight;
     } else if (msg) {
       const t = $('#chatText'); if (!t) { toast('אי אפשר להגיב בשיחה הזו', 'err'); return; }
       t.value = (t.value ? t.value + '\n' : '') + quoted; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
