@@ -2045,13 +2045,30 @@
     set(id, ts) { try { const o = JSON.parse(localStorage.getItem('otz-chatseen')) || {}; if ((o[id] || 0) < ts) { o[id] = ts; localStorage.setItem('otz-chatseen', JSON.stringify(o)); } } catch (e) { /* */ } }
   };
   const isMine = m => !!S.me && (m.fromuid === S.me.uid || m.self === 1 || m.self === true);
+  // טביעת אצבע קצרה לתוכן של שורה, כדי לדעת בריענון אם היא השתנתה
+  const strHash = x => { let h = 0; for (let i = 0; i < x.length; i++) h = (h * 31 + x.charCodeAt(i)) | 0; return String(h); };
   const roomRows = (rooms, activeId) => rooms.map(r => {
     const t = r.teaser, on = String(r.roomId) === String(activeId);
     const un = r.unread ? '<span class="dot ldot">' + (typeof r.unread === 'number' ? (r.unread > 9 ? '9+' : r.unread) : '') + '</span>' : '';
-    return `<a class="crow ${on ? 'on' : ''} ${r.unread ? 'is-unread' : ''}" href="#/chat/${r.roomId}" data-q="${esc(dec(strip(roomTitle(r))).toLowerCase())}">${roomAvatar(r)}
+    const inner = `${roomAvatar(r)}
       <div class="crow-m"><b>${roomTitle(r)}</b><span>${t ? esc(strip(t.content || '').slice(0, 70)) : 'אין הודעות עדיין'}</span></div>
-      <div class="crow-s">${t ? `<small>${ago(t.timestamp)}</small>` : ''}${un}</div></a>`;
+      <div class="crow-s">${t ? `<small>${ago(t.timestamp)}</small>` : ''}${un}</div>`;
+    return `<a class="crow ${on ? 'on' : ''} ${r.unread ? 'is-unread' : ''}" href="#/chat/${r.roomId}" data-h="${strHash(inner)}" data-q="${esc(dec(strip(roomTitle(r))).toLowerCase())}">${inner}</a>`;
   }).join('');
+  // ריענון רשימת השיחות במקום: מחליפים רק שורות שהשתנו. בנייה מחדש של כל הרשימה הבהבה את המסך (תמונות הפרופיל נטענו שוב)
+  function paintRooms(lb, rooms, activeId) {
+    if (!rooms.length) return;
+    const tpl = document.createElement('template'); tpl.innerHTML = fixHtml(roomRows(rooms, activeId));
+    const old = new Map($$('.crow', lb).map(a => [a.getAttribute('href'), a]));
+    let at = lb.firstElementChild;
+    Array.from(tpl.content.children).forEach(fresh => {
+      let row = old.get(fresh.getAttribute('href'));
+      if (row && row.dataset.h === fresh.dataset.h) { if (row.className !== fresh.className) row.className = fresh.className; }
+      else { if (row) { if (row === at) at = fresh; row.replaceWith(fresh); } row = fresh; }
+      if (row === at) at = at.nextElementSibling; else lb.insertBefore(row, at);
+    });
+    while (at) { const next = at.nextElementSibling; at.remove(); at = next; }
+  }
   function chatShell(rooms, activeId, pane) {
     S._rooms = rooms; S._activeRoom = activeId || null;
     return `<div class="chatapp ${activeId ? 'has-chat' : ''}">
@@ -2189,7 +2206,8 @@
   function updateReceipts() {
     $$('#msgs .rcpt').forEach(el => {
       const r = receiptFor(+el.dataset.ts); if (!r) return;
-      el.className = 'rcpt ' + r.cls; el.title = r.title; el.innerHTML = ico(r.icon) + (r.label ? '<i>' + r.label + '</i>' : '');
+      const sig = r.cls + '|' + r.title + '|' + (r.label || ''); if (el.dataset.sig === sig) return; // בלי שינוי לא נוגעים, כדי שלא יהבהב
+      el.dataset.sig = sig; el.className = 'rcpt ' + r.cls; el.title = r.title; el.innerHTML = ico(r.icon) + (r.label ? '<i>' + r.label + '</i>' : '');
     });
   }
   // מדווח לפורום שראינו את השיחה (כמו שהפורום עצמו עושה כשהשיחה פתוחה ונראית)
@@ -2258,6 +2276,7 @@
         const p = chatPane(id, d, wasUnread); html = p.pane; title = 'שיחה עם ' + dec(strip(p.name));
       } else { S._chat = null; html = chatEmptyPane(); }
       pane.innerHTML = html;
+      clearInterval(chatTimer); // שני מעברים מהירים בין שיחות לא ישאירו שני טיימרים
       app.classList.toggle('has-chat', !!id); S._activeRoom = id || null;
       $$('#clistB .crow').forEach(r => {
         const on = id && r.getAttribute('href') === '#/chat/' + id; r.classList.toggle('on', !!on);
@@ -2316,7 +2335,7 @@
       const rl = await roomsApi();
       S.chatUnread = (rl.rooms || []).filter(r => r.unread && String(r.roomId) !== String(id)).length; updateChatDot();
       const lb = $('#clistB');
-      if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; lb.innerHTML = roomRows(S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
+      if (lb) { const q = ($('#csearch') || {}).value || ''; const t = lb.scrollTop; S._rooms = rl.rooms || []; paintRooms(lb, S._rooms, S._activeRoom); lb.scrollTop = t; filterRooms(q); }
       if (!id) return;
       const d = await roomApi(id); const c = S._chat; if (!c || c.id !== id || !$('#msgs')) return;
       const sig = m => m.messageId + '|' + (m.content || '') + '|' + (m.edited || 0) + '|' + reactSig(m);
