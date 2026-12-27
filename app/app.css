@@ -345,6 +345,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--pri); box-shadow
 @keyframes pop { from { opacity: 0; transform: translate(-50%, -48%) scale(.98); } }
 .pop { position: fixed; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; z-index: 90; min-width: 240px; max-width: 340px; background: var(--card); border: 1px solid var(--line); border-radius: var(--rl); box-shadow: var(--sh2); padding: 6px; animation: fade .12s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(-4px); } }
+.trans { margin-top: 10px; padding: 10px 12px; border-inline-start: 3px solid var(--line); background: var(--sec); color: var(--on-sec); border-radius: var(--r); white-space: pre-wrap; overflow-wrap: anywhere; }
 .pop-h { padding: 8px 12px; font-weight: 700; color: var(--ink2); font-size: 13px; }
 .pop-b { padding: 10px 12px; font-size: 14px; }
 .pop-i { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; background: transparent; border-radius: var(--r); color: var(--ink); font-size: 14.5px; text-align: start; }

@@ -3795,6 +3795,69 @@
   }
   document.addEventListener('selectionchange', () => { clearTimeout(qTimer); qTimer = setTimeout(checkQuoteSel, 180); });
   window.addEventListener('scroll', () => { if (qBtn && !qBtn.hidden) hideQuote(); }, true);
+  // תרגום לעברית בקליק ימני על הודעה (לא בצ'אטים, כדי שהם לא יישלחו לשירות חיצוני). Shift+קליק ימני: התפריט של הדפדפן
+  const splitText = (text, max) => {
+    const out = [];
+    let cur = '';
+    for (let w of text.split(/(?<=\s)/)) {
+      if (cur && cur.length + w.length > max) { out.push(cur); cur = ''; }
+      while (w.length > max) { out.push(w.slice(0, max)); w = w.slice(max); }
+      cur += w;
+    }
+    if (cur.trim()) out.push(cur);
+    return out;
+  };
+  async function googleTranslate(text) {
+    let out = '';
+    for (const part of splitText(text, 4000)) {
+      const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=iw&dt=t', { method: 'POST', body: new URLSearchParams({ q: part }), credentials: 'omit' });
+      if (!r.ok) throw new Error(r.status);
+      out += (await r.json())[0].map(s => s[0]).join('') + (/\n\s*$/.test(part) ? '\n' : ' ');
+    }
+    return out.trim();
+  }
+  async function myMemoryTranslate(text) { // גיבוי: עד 500 תווים לבקשה
+    let out = '';
+    for (const part of splitText(text, 450)) {
+      const r = await fetch('https://api.mymemory.translated.net/get?langpair=en%7Che&q=' + enc(part), { credentials: 'omit' });
+      const d = await r.json();
+      if (!r.ok || Number(d.responseStatus) !== 200) throw new Error(d.responseStatus);
+      out += d.responseData.translatedText + (/\n\s*$/.test(part) ? '\n' : ' ');
+    }
+    return out.trim();
+  }
+  async function translateProse(prose, text) {
+    let box = prose.nextElementSibling;
+    if (!box || !box.classList.contains('trans')) { box = document.createElement('div'); box.className = 'trans'; box.dir = 'rtl'; prose.after(box); }
+    box.textContent = 'מתרגם…';
+    try {
+      const res = await googleTranslate(text).catch(() => myMemoryTranslate(text));
+      box.textContent = res;
+    } catch (x) { box.remove(); toast('התרגום נכשל. ייתכן ששירות התרגום חסום או לא זמין.', 'err'); }
+  }
+  document.addEventListener('contextmenu', e => {
+    const t = e.target;
+    if (SCRIPT || e.shiftKey || !t.closest ||t.closest('a, img, video, audio, input, textarea')) return;
+    const prose = t.closest('.post .prose, .reply .prose');
+    if (!prose) return;
+    const sel = window.getSelection(), marked = sel && !sel.isCollapsed && prose.contains(sel.anchorNode) && prose.contains(sel.focusNode) ? sel.toString().trim() : '';
+    const text = marked || prose.innerText.trim(), shown = prose.nextElementSibling && prose.nextElementSibling.classList.contains('trans');
+    if (!shown && !/[a-z]{2}/i.test(text)) return;
+    e.preventDefault();
+    const x = e.clientX, y = e.clientY;
+    const item = (act, label) => `<button type="button" class="pop-i" data-tr="${act}">${label}</button>`;
+    popover({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
+      (marked ? item('copy', 'העתקה') : '') + (shown ? item('hide', 'הסתרת התרגום') : '') + (!shown || marked ? item('go', marked ? 'תרגם את הקטע המסומן' : 'תרגם לעברית') : ''));
+    $('#pop').addEventListener('click', ev => {
+      const b = ev.target.closest('[data-tr]');
+      if (!b) return;
+      ev.stopPropagation();
+      closePop();
+      if (b.dataset.tr === 'copy') navigator.clipboard.writeText(marked).catch(() => toast('ההעתקה נכשלה', 'err'));
+      else if (b.dataset.tr === 'hide') prose.nextElementSibling.remove();
+      else translateProse(prose, text);
+    });
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { dismissModal(); closePop(); closeEmoji(); $$('.composer.zen').forEach(f => f.classList.remove('zen')); } });
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.code === 'KeyB' || e.code === 'KeyI') && e.target.matches && e.target.matches('textarea.edta')) { e.preventDefault(); applyFmt(e.target, e.code === 'KeyB' ? 'bold' : 'italic'); } });
 
