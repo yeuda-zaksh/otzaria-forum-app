@@ -2463,6 +2463,8 @@
     if ((m = raw.match(/^\/uid\/(\d+)/))) return { async: async () => { const d = await api(`/user/uid/${m[1]}`); return { hash: '#/user/' + enc(d.userslug) }; } };
     if ((m = raw.match(/^\/user\/[^/]+\/chats\/(\d+)/))) return { hash: '#/chat/' + m[1] };
     if (/^\/user\/[^/]+\/chats$/.test(raw)) return { hash: '#/chats' };
+    // קישור להודעת צ'אט (אזכור או תגובה בשיחה): הפורום מחזיר את כתובת השיחה שבה היא נמצאת
+    if ((m = raw.match(/^\/message\/(\d+)$/))) return { async: async () => { const p = String(await api(`/message/${m[1]}`, { fresh: true })); return internalLink(p.startsWith(BASE + '/') ? p : BASE + p); } };
     if (raw === '/top') return { hash: '#/popular' };
     if (/^\/post-queue(\/|$)/.test(raw)) return { hash: '#/queue' };
     if (/^\/(admin|api|auth|assets|uploads|plugins|socket\.io)(\/|$)/.test(raw) || /\.(xml|json|webmanifest|js|css|png|jpe?g|gif|svg|ico|zip|pdf|exe|txt|rss)$/i.test(raw)) return null;
